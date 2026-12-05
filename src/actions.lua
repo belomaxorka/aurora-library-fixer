@@ -132,18 +132,20 @@ function M.massApplyOne(tu, drives)
 	local mp = drives[string.upper(tu.LiveDeviceId)]
 	if not mp then return false, "device " .. tu.LiveDeviceId .. " not mounted" end
 	local src = tu.BackupPath
-	if not FS.exists(src) then return false, "missing " .. src end
 	local dstDir = mp .. tu.LivePath
 	if string.sub(dstDir, -1) ~= "\\" then dstDir = dstDir .. "\\" end
 	local dst = dstDir .. tu.FileName
-	local size = FS.size(src)
-	local crc = FS.crc(src)
+	local haveSrc = src ~= "" and FS.exists(src)
 	local copied = false
 	if FS.exists(dst) then
-		if FS.size(dst) ~= size or FS.crc(dst) ~= crc then
+		-- Already in place (e.g. Aurora re-registered a permanently installed
+		-- file during a title update scan; such rows have no cache copy).
+		if haveSrc and (FS.size(dst) ~= FS.size(src) or FS.crc(dst) ~= FS.crc(src)) then
 			return false, "a different file already exists: " .. dst
 		end
 	else
+		if not haveSrc then return false, "missing " .. (src ~= "" and src or tu.FileName) end
+		local size, crc = FS.size(src), FS.crc(src)
 		FS.mkdirs(dstDir)
 		if not FS.copy(src, dst, false) then return false, "copy failed: " .. dst end
 		copied = true

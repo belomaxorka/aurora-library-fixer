@@ -69,8 +69,20 @@ function M.delete(path)
 	return call(FileSystem.DeleteFile, path) == true
 end
 
+-- Move a file. FileSystem.MoveFile fails across mount points (Hdd1: ->
+-- Game:, even on the same partition), so fall back to copy + verify + delete.
 function M.move(src, dst)
-	return call(FileSystem.MoveFile, src, dst, false) == true
+	if call(FileSystem.MoveFile, src, dst, false) == true and M.exists(dst) and not M.exists(src) then
+		return true
+	end
+	if M.exists(dst) or not M.exists(src) then return false end
+	local size = M.size(src)
+	if not M.copy(src, dst, false) then return false end
+	if M.size(dst) ~= size then
+		M.delete(dst)
+		return false
+	end
+	return M.delete(src)
 end
 
 function M.rename(a, b)

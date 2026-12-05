@@ -189,6 +189,9 @@ function A.install()
 			return A.writefile(d, data)
 		end,
 		MoveFile = function(src, dst, overwrite)
+			-- like Aurora 0.7b: MoveFile does not work across mount points
+			local d1, d2 = string.match(src, "^(%w+):"), string.match(dst, "^(%w+):")
+			if string.upper(d1 or "") ~= string.upper(d2 or "") then return false end
 			if FileSystem.CopyFile(src, dst, overwrite) then return os.remove(A.map(src)) ~= nil end
 			return false
 		end,

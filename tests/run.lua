@@ -616,6 +616,24 @@ test("remove TUs for games that are not installed (quarantine + undo)", function
 	eq(snapshot(), before, "database identical after undo")
 end)
 
+test("title update scan re-registers permanent files: Mass Apply again", function()
+	fresh()
+	local CHECKS, ACTIONS = require("checks"), require("actions")
+	ok(ACTIONS.apply(findFix(CHECKS.run(), "mass_apply")), "first mass apply")
+	-- Aurora's TU scan finds the two files in 000B0000 again; such rows have no cache copy
+	A.sql([[INSERT INTO TitleUpdates (Id, DisplayName, FileName, LiveDeviceId, LivePath, TitleId, MediaId, BaseVersion, Version, Hash, BackupPath, FileSize) VALUES
+		(80, 'GTA IV RUS TU8', 'tu00000006_00000000', '4D4F434B53455249414C', '\Content\0000000000000000\545407F2\000B0000\', 0x545407F2, 0x4A53F9F6, 6, 8, 'B1B1', '', '3.5 MB'),
+		(81, 'GTA IV TU8', 'tu0000000A_00000000', '4D4F434B53455249414C', '\Content\0000000000000000\545407F2\000B0000\', 0x545407F2, 0x06759F9C, 10, 8, 'B2B2', '', '2.2 MB')]], false)
+	local fx = findFix(CHECKS.run(), "mass_apply")
+	ok(fx, "mass apply offered again")
+	local good, err = ACTIONS.apply(fx)
+	ok(good, "applied without a cache copy: " .. tostring(err))
+	eq(A.query("SELECT COUNT(*) AS n FROM TitleUpdates WHERE Id IN (80, 81)")[1].n, 0, "rows gone")
+	local live = "Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000\\"
+	eq(FileSystem.ReadFile(live .. "tu00000006_00000000"), string.rep("4", 96), "GTA IV TU still in place")
+	eq(FileSystem.ReadFile(live .. "tu0000000A_00000000"), string.rep("E", 96), "EFLC TU still in place")
+end)
+
 test("confirmations fit on one screen", function()
 	for _, lang in ipairs({ "en", "ru" }) do
 		fresh()
