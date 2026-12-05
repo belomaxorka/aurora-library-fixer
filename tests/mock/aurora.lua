@@ -75,6 +75,9 @@ function A.readfile(p)
 end
 
 function A.writefile(p, data)
+	-- FATX (the console's file system) allows at most 42 characters per name
+	local name = string.match(p, "([^/]+)$") or p
+	if #name > 42 then return false end
 	local dir = string.match(p, "^(.*)/[^/]*$")
 	if dir then A.mkdirp(dir) end
 	local f = assert(io.open(p, "wb"))

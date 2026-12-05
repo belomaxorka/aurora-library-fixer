@@ -605,7 +605,7 @@ test("remove TUs for games that are not installed (quarantine + undo)", function
 	eq(A.query("SELECT COUNT(*) AS n FROM TitleUpdates WHERE Id = 60")[1].n, 0, "row gone")
 	ok(not FileSystem.FileExists(cache), "cache copy moved away")
 	ok(not FileSystem.FileExists("Hdd1:\\Cache\\TU_1AAAAAA_0000004000000.0000000000081"), "live file moved away")
-	ok(FileSystem.FileExists("Game:\\User\\Scripts\\Utility\\LibraryFixer\\Removed\\C1C1\\live_TU_1AAAAAA_0000004000000.0000000000081"), "kept in Removed\\")
+	ok(FileSystem.FileExists("Game:\\User\\Scripts\\Utility\\LibraryFixer\\Removed\\C1C1\\live"), "kept in Removed\\")
 	-- undo puts everything back
 	local logs = UNDO.list(UNDO.dir)
 	local done, bad = ACTIONS.undo(UNDO.parse(FileSystem.ReadFile(UNDO.dir .. logs[1])))

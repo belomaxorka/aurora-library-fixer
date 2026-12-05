@@ -105,13 +105,14 @@ handlers.tu_remove = function(fx, ctx)
 	local mp = drives[string.upper(tu.LiveDeviceId)]
 	local live = mp and (mp .. tu.LivePath .. tu.FileName) or ""
 	local movedLive, movedCache = "", ""
+	-- short names: FATX allows at most 42 characters per file name
 	if live ~= "" and FS.exists(live) then
-		if not FS.move(live, qdir .. "live_" .. tu.FileName) then return false, "move failed: " .. live end
-		movedLive = qdir .. "live_" .. tu.FileName
+		if not FS.move(live, qdir .. "live") then return false, "move failed: " .. live end
+		movedLive = qdir .. "live"
 	end
 	if tu.BackupPath ~= "" and FS.exists(tu.BackupPath) then
-		if not FS.move(tu.BackupPath, qdir .. "cache_" .. tu.FileName) then return false, "move failed: " .. tu.BackupPath end
-		movedCache = qdir .. "cache_" .. tu.FileName
+		if not FS.move(tu.BackupPath, qdir .. "cache") then return false, "move failed: " .. tu.BackupPath end
+		movedCache = qdir .. "cache"
 	end
 	UNDO.record("tu_unremove", {
 		Id = tu.Id, DisplayName = tu.DisplayName, FileName = tu.FileName, LiveDeviceId = tu.LiveDeviceId,
