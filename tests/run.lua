@@ -240,7 +240,13 @@ test("report on the fixture library", function()
 	ok(string.find(lines, "Problems: " .. r.problems), "summary")
 	for _, sec in ipairs(r.sections) do
 		for _, f in ipairs(sec.findings) do
-			if f.fixes[1] and f.fixes[1].kind == "tu_on" then ok(f.level == "info", "inactive TU is not a problem") end
+			if f.fixes[1] and f.fixes[1].kind == "tu_on" then
+				-- Gamma's TU file sits in the game folder: Aurora would delete it at launch
+				local warn = string.find(f.text, "deletes it when the game starts", 1, true) ~= nil
+				ok((f.level == "warn") == warn, "inactive TU is a problem only if Aurora would delete it")
+				if f.fixes[1].data.tu.Id == 62 then ok(warn, "Gamma TU about to be deleted") end
+			end
+			if f.fixes[1] and f.fixes[1].kind == "tu_blocked" then ok(f.level == "info", "blocked TU stays info") end
 		end
 	end
 end)

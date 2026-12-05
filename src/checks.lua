@@ -25,6 +25,7 @@ function M.load()
 	st.items = DB.content()
 	st.tus = DB.titleUpdates()
 	st.manifest = ORIGIN.annotate(st.tus)
+	st.drives = FS.drives()
 	st.hidden = DB.hidden()
 	st.profiles = DB.profiles()
 	st.byId = {}
@@ -383,6 +384,15 @@ function M.titleUpdates(st)
 					data = { tu = best, tid = U.hex8(tid) },
 				}
 				finding(out, "info", it.Name, L("tu_inactive", best.DisplayName) .. " [" .. L("origin_" .. best.Origin) .. "]", { fx })
+				-- An allowed TU whose file is in the game's folder right now: Aurora
+				-- deletes files of disabled TUs when the game starts, so the game
+				-- would lose an update it shipped with.
+				local mp = st.drives and st.drives[string.upper(best.LiveDeviceId)]
+				if best.Allowed and mp and FS.exists(mp .. best.LivePath .. best.FileName) then
+					local f = out[#out]
+					f.level = "warn"
+					f.text = f.text .. ". " .. L("tu_will_be_removed")
+				end
 			end
 		end
 
