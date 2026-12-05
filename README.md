@@ -58,13 +58,20 @@ A utility script for the [Aurora](https://phoenix.xboxunity.net/) dashboard (Xbo
 
 The main menu has these entries:
 
-- **Library report**. Only reads, never changes anything. Start here.
-- **Fix problems**. Pick one fix or *Apply all*. Every fix still asks *Apply / Skip / Cancel*.
+- **Library report**. Only reads, never changes anything. Start here. Problems are listed first, each with its fix.
+- **Fix problems**. Pick one fix or *Apply all*. Every fix still asks *Apply / Skip / Cancel*. Sub-lists:
+  - *Disabled title updates*: enable all allowed ones at once; blocked ones explain why.
+  - *Enabled without proof of origin*: review and disable, one by one or all at once.
+  - *Updates for games that are not installed*: remove them (moved to `LibraryFixer\Removed`, undoable).
 - **Download missing covers (XboxUnity)**.
 - **Retry failed cover downloads**. Shown only when something failed earlier.
+- **Change a game's cover (XboxUnity)**.
 - **Undo a previous session**.
 
 If title update settings changed, the script offers to restart Aurora when you exit. The game list refreshes by itself.
+
+> [!TIP]
+> After installing new games, run a library scan and a title update scan in Aurora, then open Library Fixer **before starting the new games**. Aurora deletes the files of disabled updates when a game starts. If Library Fixer has seen an update first, it remembers that the update came with the game.
 
 The interface follows Aurora's language: Russian with the RU language pack, English otherwise.
 
@@ -165,12 +172,12 @@ It is developed and tested on Aurora 0.7b (its scripts run on Lua 5.3) with Dash
 src/            modules (bundled into one Main.lua)
 probe/ApiProbe/ diagnostics script for the console
 tests/          Aurora API emulator (Lua + sqlite3 CLI) and tests on a synthetic library
-tools/          bundle.lua (build), deploy.py / fetch_db.py (FTP to the console)
+tools/          bundle.lua (build), make_manifest.py (release manifest), audit.py / tu_inventory.py (read-only console audit), deploy.py / fetch_db.py (FTP)
 ```
 
 ```sh
-lua5.1 tests/run.lua                                  # tests (needs sqlite3 on PATH)
-lua5.1 tools/bundle.lua 0.1.0 dist/LibraryFixer       # build
+lua5.3 tests/run.lua                                  # tests (needs sqlite3 on PATH)
+lua5.3 tools/bundle.lua 0.1.0 dist/LibraryFixer       # build
 AURORA_HOST=192.168.1.50 python tools/deploy.py       # upload to the console
 ```
 
