@@ -6,6 +6,7 @@ local FS = require("fs")
 local I = require("i18n")
 local C = require("config")
 local DESC = require("descfile")
+local ORIGIN = require("origin")
 local L = I.L
 
 local M = {}
@@ -23,6 +24,7 @@ function M.load()
 	local st = {}
 	st.items = DB.content()
 	st.tus = DB.titleUpdates()
+	ORIGIN.annotate(st.tus, FS.drives())
 	st.hidden = DB.hidden()
 	st.profiles = DB.profiles()
 	st.byId = {}
@@ -361,24 +363,33 @@ function M.titleUpdates(st)
 			end
 			if #activeList == 0 and #mediaWithTu > 0 then
 				-- Not a problem as such: the game simply runs without the update.
-				-- Enabling is opt-in, one game at a time, because repacks with
-				-- translations/fixes can break under an official TU.
-				local best = latest(perMedia[mediaWithTu[1]])
+				-- A TU that came with the game (repacker's release) is meant for
+				-- this build and may be enabled in bulk; a TU added through
+				-- Aurora is opt-in, one game at a time.
+				local cands = perMedia[mediaWithTu[1]]
+				local fromDisk = {}
+				for _, tu in ipairs(cands) do if tu.Origin == "disk" then table.insert(fromDisk, tu) end end
+				local best = latest(#fromDisk > 0 and fromDisk or cands)
 				local it = mediaInstalled[best.MediaId] or items[1]
 				local custom = M.isCustomBuild(it)
 				local community = M.isCommunityTu(best)
+				local disk = best.Origin == "disk"
 				local note
-				if community then
+				if disk then
+					note = L("tu_note_disk")
+				elseif community then
 					note = L("tu_note_community")
 				elseif custom then
 					note = L("tu_note_custom")
 				else
 					note = L("tu_note_official")
 				end
-				finding(out, "info", it.Name, L("tu_inactive", best.DisplayName) .. (custom and (" [" .. L("custom_build") .. "]") or ""), { {
+				local tag = disk and L("origin_disk") or L("origin_aurora")
+				finding(out, "info", it.Name, L("tu_inactive", best.DisplayName) .. " [" .. tag .. "]", { {
 					kind = "tu_on", optional = true, title = L("fx_enable_tu"), name = it.Name,
 					before = L("not_active"), after = L("active") .. ": " .. best.DisplayName,
-					info = note, risky = custom and not community,
+					info = note, risky = (not disk) and custom and not community,
+					bulk = disk, origin = best.Origin,
 					data = { tu = best },
 				} })
 			end

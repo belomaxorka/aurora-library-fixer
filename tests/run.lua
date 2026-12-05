@@ -75,15 +75,19 @@ local function fresh()
 	FileSystem.WriteFile(tuc .. "584111F7\\E1E1\\tu00000009_00000000", string.rep("m", 32))
 	FileSystem.WriteFile(tuc .. "41410004\\F1F1\\tu00000001_00000000", string.rep("p", 32))
 	FileSystem.WriteFile(tuc .. "41410005\\F2F2\\tu00000001_00000000", string.rep("s", 32))
+	-- TUs that came with their games sit at the live path too
+	FileSystem.WriteFile("Hdd1:\\Content\\0000000000000000\\41410003\\000B0000\\tu00000002_00000000", string.rep("d", 32))
+	FileSystem.WriteFile("Hdd1:\\Content\\0000000000000000\\41410005\\000B0000\\tu00000001_00000000", string.rep("s", 32))
 	-- live TU folder of GTA IV exists but is empty (Aurora removed the files)
 	FileSystem.CreateDirectory("Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000")
 	FileSystem.CreateDirectory("Game:\\User\\Scripts\\Utility\\LibraryFixer")
 
 	-- reset module cache so every test starts clean
-	for _, m in ipairs({ "json", "util", "i18n", "config", "db", "fs", "undo", "descfile", "checks", "actions", "unity", "app" }) do
+	for _, m in ipairs({ "json", "util", "i18n", "config", "db", "fs", "undo", "descfile", "origin", "checks", "actions", "unity", "app" }) do
 		package.loaded[m] = nil
 	end
 	require("descfile").base = "Game:\\User\\Scripts\\Utility\\LibraryFixer\\"
+	require("origin").base = "Game:\\User\\Scripts\\Utility\\LibraryFixer\\"
 	local I = require("i18n")
 	I.detect(require("db"))
 	local UNDO = require("undo")
@@ -212,11 +216,11 @@ test("report on the fixture library", function()
 	ok(findText(r, "tu00000001_00000000 is for base version 1, but Gamma is base version 2"), "base version mismatch reported")
 	-- enabling a TU is opt-in and flags custom builds
 	local g = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 62 end)
-	ok(g and g.optional and not g.risky, "Gamma TU optional, official, not risky")
+	ok(g and g.optional and g.bulk and not g.risky, "Gamma TU came with the game: bulk-enable allowed")
 	local p = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 65 end)
-	ok(p and p.optional and p.risky, "official TU on a default.xex build is risky")
+	ok(p and p.optional and p.risky and not p.bulk, "TU added via Aurora on a default.xex build is risky")
 	local s = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 66 end)
-	ok(s and s.optional and not s.risky and string.find(s.info, "translator"), "community TU recognised")
+	ok(s and s.optional and s.bulk and not s.risky, "community TU next to the game")
 	ok(g and g.name == "Gamma", "TU fixes are named after the game")
 	local lines = table.concat(CHECKS.render(r, "t"), "\n")
 	ok(string.find(lines, "Problems: " .. r.problems), "summary")
@@ -446,6 +450,27 @@ test("bundled Main.lua runs", function()
 	A.answers = { 0 }
 	main()
 	ok(A.log[#A.log].title == "Library Fixer test", "main menu shown")
+end)
+
+test("TU origin is remembered and bulk-enabled", function()
+	fresh()
+	local CHECKS = require("checks")
+	CHECKS.run()
+	ok(FileSystem.FileExists(require("origin").path()), "tu_origin.txt written")
+	-- Aurora removes the inactive TU file when the game starts...
+	FileSystem.DeleteFile("Hdd1:\\Content\\0000000000000000\\41410003\\000B0000\\tu00000002_00000000")
+	local g = findFix(CHECKS.run(), "tu_on", function(fx) return fx.data.tu.Id == 62 end)
+	ok(g and g.bulk, "...but the origin is remembered")
+	-- bulk enable through the UI
+	local App = require("app")
+	local r = CHECKS.run()
+	local req = 0
+	for _, fx in ipairs(r.fixes) do if fx.kind ~= "cover" and not fx.optional then req = req + 1 end end
+	A.strictDialogs = true
+	A.answers = { 2, req + 2, 1, 1, 1, 0, 0, 0, 2 }
+	App.main("test")
+	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId IN (62, 66)")[1].n, 2, "bulk enabled")
+	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId = 65")[1].n, 0, "TU added via Aurora not bulk-enabled")
 end)
 
 test("permanent TU + Aurora-managed TU for the same disc", function()

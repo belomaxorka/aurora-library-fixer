@@ -7,7 +7,7 @@ local version = arg[1] or "dev"
 local outdir = arg[2] or "dist/LibraryFixer"
 local loadstring = loadstring or load -- luacheck: ignore
 
-local MODULES = { "json", "util", "i18n", "config", "db", "fs", "undo", "descfile", "checks", "actions", "unity", "app" }
+local MODULES = { "json", "util", "i18n", "config", "db", "fs", "undo", "descfile", "origin", "checks", "actions", "unity", "app" }
 
 local function read(path)
 	local f = assert(io.open(path, "rb"))

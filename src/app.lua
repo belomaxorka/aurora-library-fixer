@@ -125,7 +125,25 @@ local function fixable(report)
 	return required, optional
 end
 
--- Opt-in title updates: one game per pick, never "apply all".
+-- Opt-in title updates. TUs that came with the games can be enabled in one
+-- go (one confirmation for the whole list); TUs added through Aurora only one
+-- game at a time.
+function App.enableBulk(list)
+	local names = {}
+	for _, fx in ipairs(list) do table.insert(names, "- " .. fx.name) end
+	if msg(L("fix_optional_pick"), L("fix_bulk_confirm", table.concat(names, "\n")), L("btn_apply"), L("btn_cancel")) ~= 1 then
+		return
+	end
+	local applied, failed = 0, 0
+	for i, fx in ipairs(list) do
+		progress(i, #list)
+		local ok, _, flags = ACTIONS.apply(fx, App)
+		if type(flags) == "table" and flags.restart then App.needRestart = true end
+		if ok then applied = applied + 1; App.changed = true else failed = failed + 1 end
+	end
+	msg(L("app"), L("fix_bulk_done", applied, failed))
+end
+
 function App.optionalMenu()
 	while true do
 		local _, list = fixable(App.scan())
@@ -133,13 +151,22 @@ function App.optionalMenu()
 			msg(L("app"), L("fix_optional_none"))
 			return
 		end
-		local items = {}
+		local bulk = {}
+		for _, fx in ipairs(list) do if fx.bulk then table.insert(bulk, fx) end end
+		local items, actions = {}, {}
+		if #bulk > 1 then
+			table.insert(items, L("fix_bulk", #bulk))
+			table.insert(actions, function() App.enableBulk(bulk) end)
+		end
 		for _, fx in ipairs(list) do
-			table.insert(items, U.ucut((fx.risky and "(!) " or "") .. fx.name, 70))
+			local tag = fx.risky and "(!) " or ""
+			local origin = fx.bulk and "" or ("  [" .. L("origin_aurora") .. "]")
+			table.insert(items, U.ucut(tag .. fx.name, 50) .. origin)
+			table.insert(actions, function() App.applyFixes({ fx }) end)
 		end
 		local k = popup(L("fix_optional_pick"), items)
 		if not k then return end
-		App.applyFixes({ list[k] })
+		actions[k]()
 	end
 end
 
@@ -292,6 +319,7 @@ function App.main(version)
 	UNITY.base = App.base
 	UNITY.status = status
 	require("descfile").base = App.base
+	require("origin").base = App.base
 	UNDO.begin(App.base .. "Undo\\")
 	while true do
 		local q = UNITY.queueCount()
