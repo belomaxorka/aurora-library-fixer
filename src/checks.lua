@@ -422,8 +422,9 @@ function M.titleUpdates(st)
 				local rival = base and activeByBase[base]
 				if rival then
 					finding(out, "warn", game, L("tu_permanent_conflict", file, rival.DisplayName), { {
-						kind = "tu_off", title = L("fx_disable_tu"), name = rival.DisplayName,
-						before = L("active"), after = L("not_active") .. " (" .. L("tu_keep_permanent", file) .. ")",
+						kind = "tu_off", title = L("fx_drop_duplicate"), name = game,
+						before = L("tu_two_for_one", file, rival.DisplayName),
+						after = L("tu_keep_permanent", file),
 						data = { tu = rival },
 					} })
 				else
