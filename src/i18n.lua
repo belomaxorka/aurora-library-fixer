@@ -65,6 +65,8 @@ S.en = {
 	tu_orphan = "enabled title update for a game that is not installed: %s",
 	tu_wrong_media = "enabled title update is for another disc version (MediaID %s): %s",
 	tu_multi_active = "%d title updates enabled for one TitleID",
+	tu_wrong_base = "%s is for base version %d, but %s is base version %d (it will not load)",
+	shared_tu_clash = "TitleID %s: the title updates of both discs use the same file name, Mass Apply is not possible",
 	tu_no_backup = "title update file missing from Aurora cache: %s",
 	-- fixes
 	fx_label = "Rename disc %d",
@@ -155,6 +157,8 @@ S.ru = {
 	tu_orphan = "включено обновление для неустановленной игры: %s",
 	tu_wrong_media = "включено обновление для другой версии диска (MediaID %s): %s",
 	tu_multi_active = "для одного TitleID включено обновлений: %d",
+	tu_wrong_base = "%s сделано для базовой версии %d, а у %s базовая версия %d (не загрузится)",
+	shared_tu_clash = "TitleID %s: у обновлений обоих дисков одинаковое имя файла, Mass Apply невозможен",
 	tu_no_backup = "файла обновления нет в кэше Авроры: %s",
 	fx_label = "Подписать диск %d",
 	fx_hide = "Скрыть диск %d из списка игр",

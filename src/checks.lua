@@ -242,13 +242,31 @@ function M.titleUpdates(st)
 		local activeList = {}
 		for _, tu in ipairs(tus) do if tu.Active then table.insert(activeList, tu) end end
 
-		-- TUs per installed MediaId
+		-- TUs per installed MediaId. A TU only loads for the disc whose MediaID
+		-- and base version it was built for (the file name tuXXXXXXXX_ carries
+		-- the base version), so mismatching TUs are never candidates.
 		local perMedia = {}
 		for _, tu in ipairs(tus) do
-			if items and (mediaInstalled[tu.MediaId] or tu.MediaId == 0) then
-				local k = tu.MediaId
-				perMedia[k] = perMedia[k] or {}
-				table.insert(perMedia[k], tu)
+			local it = items and mediaInstalled[tu.MediaId]
+			if items and (it or tu.MediaId == 0) then
+				-- ContentItems.BaseVersion sometimes holds the full version (0xA02)
+				-- while the TU carries only its low byte (2): compare both ways.
+				if it and it.BaseVersion > 0 and tu.BaseVersion > 0 and it.BaseVersion ~= tu.BaseVersion
+					and (it.BaseVersion % 256) ~= (tu.BaseVersion % 256) then
+					local fixes
+					if tu.Active then
+						fixes = { {
+							kind = "tu_off", title = L("fx_disable_tu"), name = tu.DisplayName,
+							before = L("active"), after = L("not_active"), data = { tu = tu },
+						} }
+					end
+					finding(out, tu.Active and "warn" or "info", tu.DisplayName,
+						L("tu_wrong_base", tu.FileName, tu.BaseVersion, it.Name, it.BaseVersion), fixes)
+				else
+					local k = tu.MediaId
+					perMedia[k] = perMedia[k] or {}
+					table.insert(perMedia[k], tu)
+				end
 			end
 		end
 		local mediaWithTu = U.keys(perMedia)
@@ -263,19 +281,30 @@ function M.titleUpdates(st)
 		elseif shared[tid] and #mediaWithTu > 1 then
 			-- Several discs with their own TUs under one TitleID: Aurora can keep
 			-- only one active, so offer Mass Apply of the latest TU per disc.
-			local chosen = {}
-			for _, mid in ipairs(mediaWithTu) do table.insert(chosen, latest(perMedia[mid])) end
+			local chosen, names, clash = {}, {}, false
+			for _, mid in ipairs(mediaWithTu) do
+				local tu = latest(perMedia[mid])
+				local fname = string.upper(tu.LivePath .. tu.FileName)
+				if names[fname] then clash = true end
+				names[fname] = true
+				table.insert(chosen, tu)
+			end
 			local before, after = {}, {}
 			for _, tu in ipairs(chosen) do
 				table.insert(before, tu.FileName .. " (" .. (tu.Active and L("active") or L("not_active")) .. ")")
 				table.insert(after, tu.FileName .. " (" .. L("installed", tu.LivePath) .. ")")
 			end
-			finding(out, "warn", U.hex8(tid), L("shared_tu", U.hex8(tid), #chosen), { {
-				kind = "mass_apply", title = L("fx_mass_apply"), name = U.hex8(tid),
-				before = table.concat(before, "; "), after = table.concat(after, "; "),
-				info = L("fx_mass_apply_info"),
-				data = { tus = chosen },
-			} })
+			if clash then
+				-- both TUs would need the same file name in the same folder
+				finding(out, "warn", U.hex8(tid), L("shared_tu_clash", U.hex8(tid)))
+			else
+				finding(out, "warn", U.hex8(tid), L("shared_tu", U.hex8(tid), #chosen), { {
+					kind = "mass_apply", title = L("fx_mass_apply"), name = U.hex8(tid),
+					before = table.concat(before, "; "), after = table.concat(after, "; "),
+					info = L("fx_mass_apply_info"),
+					data = { tus = chosen },
+				} })
+			end
 		else
 			for _, tu in ipairs(activeList) do
 				if tu.MediaId ~= 0 and not mediaInstalled[tu.MediaId] then

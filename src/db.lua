@@ -47,6 +47,7 @@ function DB.content()
 			Executable = str(r.Executable),
 			TitleId = U.u32(r.TitleId),
 			MediaId = U.u32(r.MediaId),
+			BaseVersion = num(r.BaseVersion),
 			DiscNum = num(r.DiscNum),
 			DiscsInSet = num(r.DiscsInSet),
 			Name = str(r.TitleName),
