@@ -20,7 +20,7 @@ App.changed = false
 
 -- Aurora's message box shows about 8 lines of ~38 characters and does not
 -- scroll, so long texts are wrapped and split into pages.
-local BOX_WIDTH, BOX_LINES = 38, 8
+local BOX_WIDTH, BOX_LINES = 40, 9
 
 local function box(title, text, buttons)
 	local r = Script.ShowMessageBox(title, text, unpack(buttons))
@@ -81,7 +81,7 @@ function App.showReport()
 	msg(L("report_short"), table.concat(lines, "\n"), L("btn_close"))
 end
 
-local function describe(fx)
+function App.describe(fx)
 	local text = string.format(L("fix_before_after"), fx.name .. "\n" .. fx.title, fx.before or "-", fx.after or "-")
 	if fx.info then text = text .. "\n\n" .. fx.info end
 	return text
@@ -91,7 +91,7 @@ end
 function App.applyFixes(list)
 	local applied, skipped, failed = 0, 0, 0
 	for i, fx in ipairs(list) do
-		local b = msg(L("fix_confirm_title", i, #list), describe(fx), L("btn_apply"), L("btn_skip"), L("btn_cancel"))
+		local b = msg(L("fix_confirm_title", i, #list), App.describe(fx), L("btn_apply"), L("btn_skip"), L("btn_cancel"))
 		if b == 3 or b == 0 then break end
 		if b == 1 then
 			local ok, err, flags = ACTIONS.apply(fx, App)
@@ -109,7 +109,10 @@ function App.applyFixes(list)
 			skipped = skipped + 1
 		end
 	end
-	msg(L("app"), L("fix_done", applied, skipped, failed))
+	-- one successful fix needs no summary; several (or a failure) do
+	if #list > 1 or failed > 0 then
+		msg(L("app"), L("fix_done", applied, skipped, failed))
+	end
 end
 
 local function fixable(report)

@@ -83,7 +83,8 @@ function DB.titleUpdates()
 			Version = num(r.Version),
 			Hash = str(r.Hash),
 			BackupPath = str(r.BackupPath),
-			FileSize = num(r.FileSize),
+			-- Aurora stores a formatted size here ("3.5 MB"), keep it verbatim
+			FileSize = str(r.FileSize),
 			Active = active[num(r.Id)] == true,
 			raw = r,
 		})

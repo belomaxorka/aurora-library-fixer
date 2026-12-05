@@ -158,7 +158,7 @@ undoers.tu_restore = function(f)
 		.. U.sqlstr(f.LiveDeviceId) .. ", " .. U.sqlstr(f.LivePath) .. ", "
 		.. U.sqlint(U.parsehex(f.TitleId)) .. ", " .. U.sqlint(U.parsehex(f.MediaId)) .. ", "
 		.. U.sqlnum(f.BaseVersion) .. ", " .. U.sqlnum(f.Version) .. ", " .. U.sqlstr(f.Hash) .. ", "
-		.. U.sqlstr(f.BackupPath) .. ", " .. U.sqlnum(f.FileSize) .. ")")
+		.. U.sqlstr(f.BackupPath) .. ", " .. (tonumber(f.FileSize) and U.sqlnum(f.FileSize) or U.sqlstr(f.FileSize)) .. ")")
 	if not ok then return false, err end
 	-- Aurora may have re-registered the same file under a new Id meanwhile.
 	local id = DB.scalar("SELECT Id AS v FROM TitleUpdates WHERE Hash = " .. U.sqlstr(f.Hash)

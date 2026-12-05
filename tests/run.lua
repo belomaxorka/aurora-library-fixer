@@ -420,7 +420,7 @@ test("UI: report, fix menu, undo menu", function()
 		end
 	end
 	A.strictDialogs = true
-	A.answers = { 2, idx + 1, 1, 1, 0, 0 }
+	A.answers = { 2, idx + 1, 1, 0, 0 }
 	App.main("test")
 	eq(A.query("SELECT TitleName AS n FROM ContentItems WHERE Id = 131")[1].n, "GTA: Episodes from Liberty City", "renamed via UI")
 	ok(A.refresh, "list refresh requested")
@@ -446,6 +446,23 @@ test("bundled Main.lua runs", function()
 	A.answers = { 0 }
 	main()
 	ok(A.log[#A.log].title == "Library Fixer test", "main menu shown")
+end)
+
+test("confirmations fit on one screen", function()
+	for _, lang in ipairs({ "en", "ru" }) do
+		fresh()
+		if lang == "ru" then A.sql("UPDATE SystemSettings SET Value = 'RU-RU.xzp' WHERE Name = 'LanguagePack'", false) end
+		require("i18n").detect(require("db"))
+		local App, U = require("app"), require("util")
+		local r = require("checks").run()
+		for _, fx in ipairs(r.fixes) do
+			if fx.kind == "mass_apply" or fx.kind == "tu_off" or fx.kind == "rename" or fx.kind == "hide" then
+				local pages = U.paginate(App.describe(fx), 40, 9)
+				eq(#pages, 1, lang .. " " .. fx.kind .. " " .. fx.name .. " pages")
+			end
+		end
+		eq(#U.paginate(require("i18n").L("restart_prompt"), 40, 9), 1, lang .. " restart prompt")
+	end
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

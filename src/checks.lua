@@ -314,21 +314,22 @@ function M.titleUpdates(st)
 				names[fname] = true
 				table.insert(chosen, tu)
 			end
-			local before = {}
+			local before, files = {}, {}
 			for _, tu in ipairs(chosen) do
 				local game = mediaInstalled[tu.MediaId]
-				table.insert(before, (game and game.Name or U.hex8(tu.MediaId)) .. ": " .. tu.FileName
-					.. " (" .. (tu.Active and L("active") or L("not_active")) .. ")")
+				table.insert(before, U.ucut(game and game.Name or U.hex8(tu.MediaId), 30) .. " - "
+					.. (tu.Active and L("active") or L("not_active")))
+				table.insert(files, (string.gsub(tu.FileName, "_00000000$", "")))
 			end
-			local after = { L("mass_after", #chosen, (string.gsub(chosen[1].LivePath, "^.*\\(.-\\.-)\\$", "%1"))) }
+			local folder = string.gsub(chosen[1].LivePath, "^.*\\(.-\\.-)\\$", "%1")
+			local after = { L("mass_after", table.concat(files, ", "), folder) }
 			if clash then
 				-- both TUs would need the same file name in the same folder
 				finding(out, "warn", U.hex8(tid), L("shared_tu_clash", U.hex8(tid)))
 			else
 				finding(out, "warn", U.hex8(tid), L("shared_tu", U.hex8(tid), #chosen), { {
-					kind = "mass_apply", title = L("fx_mass_apply"), name = U.hex8(tid),
-					before = table.concat(before, "; "), after = table.concat(after, "; "),
-					info = L("fx_mass_apply_info"),
+					kind = "mass_apply", title = L("fx_mass_apply"), name = "TitleID " .. U.hex8(tid),
+					before = "\n" .. table.concat(before, "\n"), after = table.concat(after, "\n"),
 					data = { tus = chosen },
 				} })
 			end
