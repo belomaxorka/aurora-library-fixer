@@ -25,7 +25,7 @@ A utility script for the [Aurora](https://phoenix.xboxunity.net/) dashboard (Xbo
 | Rename disc 2 | `Max Payne 3` → `Max Payne 3 (Disc 2)` |
 | Hide disc 2 | Hidden for every profile. You start the game from disc 1, and disc swapping works as usual. |
 | Rename by MediaID | `Grand Theft Auto IV` (second entry) → `GTA: Episodes from Liberty City` |
-| Enable title update | Opt-in, one game at a time. Warns about repacks (see the [FAQ](#faq)). |
+| Enable title update | Only TUs proven to come with the game's release, all at once. Others are blocked (see the [FAQ](#faq)). |
 | Disable title update | Disables TUs for games that aren't installed or for another disc version. |
 | Mass Apply for shared TitleIDs | Installs the TU of each disc permanently (see the [FAQ](#faq)). |
 | Write a description | From `descriptions.txt` (written on a PC, any language) or with the on-screen keyboard (Latin only). |
@@ -123,11 +123,34 @@ Aurora's on-screen keyboard passes only the low byte of every character to scrip
 <details>
 <summary><b>Why are title updates not enabled automatically?</b></summary>
 
-A disabled title update is not an error: the game simply runs without it. Many games are repacks with a translation or fixes, and an official TU can undo them or crash the game, especially when the game is a folder with a modified `default.xex`. So enabling a TU is opt-in, one game at a time, under *Fix problems → Title updates you can enable*. Each TU is labelled as one of three kinds:
+A disabled title update is not an error: the game simply runs without it. Many games are repacks with a translation or fixes, and an official TU can undo them or crash the game. So Library Fixer only lets you enable a TU whose origin is proven:
 
-- a community TU (RUS, R.G., Fix... in its name), made for that build;
-- **(!)** an official TU on a `default.xex` build (not recommended);
-- an official TU on a GOD container.
+| Origin | How it is proven | Can be enabled |
+|---|---|---|
+| **from the release** | its hash is in `releases.txt`, a manifest built from your game sources by `tools/make_manifest.py` | yes, all at once |
+| **repacker's own** | XboxUnity does not know its hash, and Aurora downloads only from XboxUnity, so it came with the release | yes, all at once |
+| **downloaded via Aurora** | Aurora's `debug.log` shows the download | blocked |
+| **unknown** | none of the above | blocked |
+
+Aurora stores the same hash as XboxUnity's `tuhash`: the STFS header hash at offset `0x32C` of the file.
+
+To unblock a game, add its TitleID to `LibraryFixer\tu_allow.txt`, one per line. The script shows the TitleID when you select a blocked update.
+
+The report also warns when an **enabled** TU is not part of the game's release: "the release shipped without updates" or "the release shipped a different update".
+
+Do not use "the file sits next to the game" as proof. When Aurora starts a game, it copies the active TU into the same folder that repackers use, and it removes inactive ones.
+</details>
+
+<details>
+<summary><b>Do I need the manifest (releases.txt)?</b></summary>
+
+No, but it helps. Without it, repackers' own TUs are still recognised (via XboxUnity), and official TUs of unknown origin stay blocked. With it, official TUs that the repacker put into the release can be enabled too. To build it, run:
+
+```sh
+python tools/make_manifest.py E:\XBOX
+```
+
+It reads folders and `.zip`/`.7z`/`.rar` archives (7-Zip is required for archives). Copy `releases.txt` next to `Main.lua` on the console.
 </details>
 
 <details>

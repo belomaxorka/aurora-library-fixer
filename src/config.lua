@@ -20,6 +20,7 @@ C.metadataGroups = { [1] = true, [2] = true }
 -- XboxUnity downloader.
 C.unity = {
 	coversUrl = "http://xboxunity.net/api/covers/%s",
+	tuInfoUrl = "https://xboxunity.net/Resources/Lib/TitleUpdateInfo.php?titleid=%s",
 	attempts = 5,
 	delays = { 2, 5, 15, 30, 60 }, -- seconds before attempt 2, 3, 4, 5...
 	downloadDir = "Covers\\",       -- relative to the script folder

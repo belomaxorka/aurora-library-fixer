@@ -24,7 +24,7 @@ function M.load()
 	local st = {}
 	st.items = DB.content()
 	st.tus = DB.titleUpdates()
-	ORIGIN.annotate(st.tus, FS.drives())
+	st.manifest = ORIGIN.annotate(st.tus)
 	st.hidden = DB.hidden()
 	st.profiles = DB.profiles()
 	st.byId = {}
@@ -363,35 +363,26 @@ function M.titleUpdates(st)
 			end
 			if #activeList == 0 and #mediaWithTu > 0 then
 				-- Not a problem as such: the game simply runs without the update.
-				-- A TU that came with the game (repacker's release) is meant for
-				-- this build and may be enabled in bulk; a TU added through
-				-- Aurora is opt-in, one game at a time.
+				-- Only a TU that provably came with the release (or a TitleID the
+				-- user allowed) may be enabled; anything else is blocked so that
+				-- an official update cannot break a translated/fixed build.
 				local cands = perMedia[mediaWithTu[1]]
-				local fromDisk = {}
-				for _, tu in ipairs(cands) do if tu.Origin == "disk" then table.insert(fromDisk, tu) end end
-				local best = latest(#fromDisk > 0 and fromDisk or cands)
+				local allowed = {}
+				for _, tu in ipairs(cands) do if tu.Allowed then table.insert(allowed, tu) end end
+				local best = latest(#allowed > 0 and allowed or cands)
 				local it = mediaInstalled[best.MediaId] or items[1]
-				local custom = M.isCustomBuild(it)
-				local community = M.isCommunityTu(best)
-				local disk = best.Origin == "disk"
-				local note
-				if disk then
-					note = L("tu_note_disk")
-				elseif community then
-					note = L("tu_note_community")
-				elseif custom then
-					note = L("tu_note_custom")
-				else
-					note = L("tu_note_official")
+				local note = L("tu_note_" .. best.Origin, U.hex8(tid))
+				if best.Allowlisted and best.Origin ~= "release" and best.Origin ~= "community" then
+					note = L("tu_note_allowlisted")
 				end
-				local tag = disk and L("origin_disk") or L("origin_aurora")
-				finding(out, "info", it.Name, L("tu_inactive", best.DisplayName) .. " [" .. tag .. "]", { {
-					kind = "tu_on", optional = true, title = L("fx_enable_tu"), name = it.Name,
+				local fx = {
+					kind = best.Allowed and "tu_on" or "tu_blocked", optional = true, name = it.Name,
+					title = best.Allowed and L("fx_enable_tu") or L("fx_blocked_tu"),
 					before = L("not_active"), after = L("active") .. ": " .. best.DisplayName,
-					info = note, risky = (not disk) and custom and not community,
-					bulk = disk, origin = best.Origin,
-					data = { tu = best },
-				} })
+					info = note, bulk = best.Allowed, blocked = not best.Allowed, origin = best.Origin,
+					data = { tu = best, tid = U.hex8(tid) },
+				}
+				finding(out, "info", it.Name, L("tu_inactive", best.DisplayName) .. " [" .. L("origin_" .. best.Origin) .. "]", { fx })
 			end
 		end
 
@@ -421,6 +412,7 @@ function M.titleUpdates(st)
 				local game = st.byTitle[tid][1].Name
 				local rival = base and activeByBase[base]
 				if rival then
+					rival.reported = true
 					finding(out, "warn", game, L("tu_permanent_conflict", file, rival.DisplayName), { {
 						kind = "tu_off", title = L("fx_drop_duplicate"), name = game,
 						before = L("tu_two_for_one", file, rival.DisplayName),
@@ -431,6 +423,24 @@ function M.titleUpdates(st)
 					finding(out, "info", game, L("tu_permanent", file))
 				end
 			end
+		end
+	end
+
+	-- An enabled TU that the game's release did not ship with (the manifest
+	-- knows the release, but not this TU): official updates on a translated or
+	-- fixed build are the classic cause of crashes and lost translations.
+	local man = st.manifest or { games = {}, gameTus = {} }
+	for _, tu in ipairs(st.tus) do
+		local key = U.hex8(tu.TitleId) .. ":" .. U.hex8(tu.MediaId)
+		if tu.Active and not tu.reported and not tu.Allowed and man.games[key] then
+			local game = (st.byTitle[tu.TitleId] and st.byTitle[tu.TitleId][1].Name) or U.hex8(tu.TitleId)
+			local shipped = 0
+			for _ in pairs(man.gameTus[key] or {}) do shipped = shipped + 1 end
+			finding(out, "warn", game, L(shipped == 0 and "tu_not_in_release_none" or "tu_not_in_release", tu.DisplayName, man.games[key]), { {
+				kind = "tu_off", title = L("fx_disable_tu"), name = game,
+				before = L("active") .. ": " .. tu.DisplayName, after = L("not_active") .. " (" .. L("origin_" .. tu.Origin) .. ")",
+				data = { tu = tu },
+			} })
 		end
 	end
 	return out

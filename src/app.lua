@@ -17,6 +17,7 @@ App.version = "dev"
 App.base = ""
 App.needRestart = false
 App.changed = false
+App.unityChecked = {}
 
 -- Aurora's message box shows about 8 lines of ~38 characters and does not
 -- scroll, so long texts are wrapped and split into pages.
@@ -125,9 +126,36 @@ local function fixable(report)
 	return required, optional
 end
 
--- Opt-in title updates. TUs that came with the games can be enabled in one
--- go (one confirmation for the whole list); TUs added through Aurora only one
--- game at a time.
+-- Ask XboxUnity about TUs whose origin is still unknown: a hash XboxUnity
+-- does not know is a repacker's own TU (and therefore allowed). Done once per
+-- TitleID; the answer is remembered in tu_origin.txt.
+function App.checkUnknownOrigins(list)
+	if Aurora.HasInternetConnection and Aurora.HasInternetConnection() == false then return false end
+	local ORIGIN = require("origin")
+	local byTid, changed = {}, false
+	for _, fx in ipairs(list) do
+		local tu = fx.data.tu
+		if fx.blocked and tu.Origin == "unknown" and not App.unityChecked[tu.TitleId] then
+			byTid[tu.TitleId] = byTid[tu.TitleId] or {}
+			table.insert(byTid[tu.TitleId], tu)
+		end
+	end
+	local tids = U.keys(byTid)
+	for i, tid in ipairs(tids) do
+		progress(i, #tids)
+		status(L("unity_tu_check", U.hex8(tid)))
+		App.unityChecked[tid] = true
+		local known = UNITY.knownTuHashes(tid)
+		if known then
+			-- also include the other TUs of that TitleID that Aurora knows
+			if ORIGIN.recordUnity(byTid[tid], known) then changed = true end
+		end
+	end
+	return changed
+end
+
+-- Opt-in title updates. Allowed ones (shipped with the release) can be
+-- enabled in one go; blocked ones only show why they are blocked.
 function App.enableBulk(list)
 	local names = {}
 	for _, fx in ipairs(list) do table.insert(names, "- " .. fx.name) end
@@ -145,8 +173,11 @@ function App.enableBulk(list)
 end
 
 function App.optionalMenu()
+	local _, first = fixable(App.scan())
+	if App.checkUnknownOrigins(first) then App.scan() end
 	while true do
-		local _, list = fixable(App.scan())
+		local _, list = fixable(App.report or App.scan())
+		App.report = nil
 		if #list == 0 then
 			msg(L("app"), L("fix_optional_none"))
 			return
@@ -159,10 +190,15 @@ function App.optionalMenu()
 			table.insert(actions, function() App.enableBulk(bulk) end)
 		end
 		for _, fx in ipairs(list) do
-			local tag = fx.risky and "(!) " or ""
-			local origin = fx.bulk and "" or ("  [" .. L("origin_aurora") .. "]")
-			table.insert(items, U.ucut(tag .. fx.name, 50) .. origin)
-			table.insert(actions, function() App.applyFixes({ fx }) end)
+			local suffix = "  [" .. L("origin_" .. fx.origin) .. (fx.blocked and (", " .. L("blocked_suffix")) or "") .. "]"
+			table.insert(items, U.ucut(fx.name, 40) .. suffix)
+			if fx.blocked then
+				table.insert(actions, function()
+					msg(L("fx_blocked_tu"), fx.name .. "\n" .. fx.data.tu.DisplayName .. "\n\n" .. fx.info)
+				end)
+			else
+				table.insert(actions, function() App.applyFixes({ fx }) end)
+			end
 		end
 		local k = popup(L("fix_optional_pick"), items)
 		if not k then return end

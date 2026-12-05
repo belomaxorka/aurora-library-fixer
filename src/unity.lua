@@ -200,6 +200,28 @@ function M.run(items, progress)
 	return res
 end
 
+-- Set of TU hashes XboxUnity knows for a TitleID (all MediaIDs), or nil if
+-- XboxUnity could not be reached. Aurora's TitleUpdates.Hash uses the same
+-- value ("tuhash"), so a TU missing here cannot have come from Aurora's
+-- downloader.
+function M.knownTuHashes(titleId)
+	local tid = U.hex8(titleId)
+	local set
+	local r = M.fetch(string.format(C.unity.tuInfoUrl, tid), nil, function(resp)
+		local v = M.decode(resp.OutputData)
+		if type(v) ~= "table" then return false, "bad JSON" end
+		set = {}
+		for _, m in ipairs(v.MediaIDS or {}) do
+			for _, u in ipairs(m.Updates or {}) do
+				if type(u.hash) == "string" then set[string.upper(u.hash)] = true end
+			end
+		end
+		return true
+	end, tid)
+	if not r then return nil end
+	return set
+end
+
 -- Apply a downloaded cover to a content item. On Aurora 0.7b the signature is
 -- Content.SetAsset(contentId, ...) with 3 or 4 arguments; the order of path
 -- and asset type is tried both ways (a wrong order fails the type check

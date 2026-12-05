@@ -1,50 +1,134 @@
--- origin.lua: where a title update came from.
--- Aurora's database does not record it, but there is a reliable hint: a TU
--- that came with the game (a repacker's release or copied by the user) has its
--- file at the live path (Content\...\000B0000 or Cache), while a TU downloaded
--- through Aurora exists only in Aurora's own cache until it is enabled.
--- Aurora removes inactive TU files from the live path when the game starts,
--- so every observation is remembered in tu_origin.txt.
+-- origin.lua: where a title update came from, and whether it may be enabled.
+--
+--   release    its hash is listed in releases.txt: it shipped with the game
+--              release (written by tools/make_manifest.py from the sources)
+--   community  XboxUnity does not know its hash, so Aurora cannot have
+--              downloaded it: a translator's/repacker's own TU from the release
+--   aurora     Aurora's log shows it was downloaded through Aurora
+--   unknown    none of the above (e.g. an official TU on a game installed
+--              before Library Fixer, without a manifest)
+--
+-- Only "release" and "community" TUs may be enabled, plus any TitleID listed
+-- in tu_allow.txt. Facts that are not in the manifest are remembered in
+-- tu_origin.txt (Aurora's logs only cover the last two sessions).
 local U = require("util")
 local FS = require("fs")
 
 local M = {}
 M.base = ""
-M.name = "tu_origin.txt"
+M.logDir = "Game:\\Data\\Logs\\"
 
-function M.path() return M.base .. M.name end
+local function readLines(path)
+	local text = FS.read(path)
+	if not text then return {} end
+	text = string.gsub(text, "^\239\187\191", "")
+	local out = {}
+	for line in string.gmatch(text, "[^\n]+") do
+		line = string.gsub(line, "\r$", "")
+		if not string.find(line, "^%s*#") and not string.find(line, "^%s*$") then table.insert(out, line) end
+	end
+	return out
+end
 
+-- releases.txt ---------------------------------------------------------------
+function M.manifest()
+	local man = { tus = {}, games = {}, gameTus = {} }
+	for _, line in ipairs(readLines(M.base .. "releases.txt")) do
+		local p = U.split(line, "\t")
+		local key = string.upper(p[2] or "")
+		if p[1] == "G" and key ~= "" then
+			man.games[key] = p[3] or "?"
+			man.gameTus[key] = man.gameTus[key] or {}
+		elseif p[1] == "T" and p[3] then
+			local h = string.upper(p[3])
+			man.tus[h] = p[5] or "?"
+			man.gameTus[key] = man.gameTus[key] or {}
+			man.gameTus[key][h] = true
+		end
+	end
+	return man
+end
+
+-- tu_allow.txt: one TitleID per line --------------------------------------------
+function M.allowlist()
+	local set = {}
+	for _, line in ipairs(readLines(M.base .. "tu_allow.txt")) do
+		local tid = string.match(line, "^%s*(%x%x%x%x%x%x%x%x)")
+		if tid then set[string.upper(tid)] = true end
+	end
+	return set
+end
+
+-- tu_origin.txt ------------------------------------------------------------------
 function M.load()
 	local map = {}
-	local text = FS.read(M.path())
-	for line in string.gmatch(text or "", "[^\n]+") do
+	for _, line in ipairs(readLines(M.base .. "tu_origin.txt")) do
 		local hash, origin = string.match(line, "^(%x+)\t(%a+)")
-		if hash then map[string.upper(hash)] = origin end
+		if hash and (origin == "aurora" or origin == "community") then map[string.upper(hash)] = origin end
 	end
 	return map
 end
 
 function M.save(map)
-	local lines = { "# Library Fixer: where each title update came from (disk = came with the game)" }
+	local lines = { "# Library Fixer: title update origins (aurora = downloaded through Aurora, community = unknown to XboxUnity)" }
 	for _, h in ipairs(U.keys(map)) do table.insert(lines, h .. "\t" .. map[h]) end
-	return FS.write(M.path(), table.concat(lines, "\r\n") .. "\r\n")
+	return FS.write(M.base .. "tu_origin.txt", table.concat(lines, "\r\n") .. "\r\n")
 end
 
--- Fill tu.Origin ("disk" or "aurora") for every TU and remember new facts.
-function M.annotate(tus, drives)
+-- Hashes of TUs that Aurora downloaded, from its debug logs (the file paths
+-- look like Game:\\Data\\TitleUpdates\\<serial>\\<TitleID>\\<hash>\\<file>).
+function M.downloadsFromLog()
+	local found = {}
+	for _, name in ipairs({ "debug.log", "debug.log.last" }) do
+		local text = FS.read(M.logDir .. name)
+		for line in string.gmatch(text or "", "[^\n]+") do
+			if string.find(line, "HTTPEndpoint", 1, true) and string.find(line, "TitleUpdates", 1, true) then
+				local h = string.match(line, "TitleUpdates\\+%x+\\+%x%x%x%x%x%x%x%x\\+(%x+)")
+				if h and #h == 40 then found[string.upper(h)] = true end
+			end
+		end
+	end
+	return found
+end
+
+-- Fill tu.Origin and tu.Allowed for every TU; remember new facts.
+function M.annotate(tus)
+	local map = M.load()
+	local man = M.manifest()
+	local allow = M.allowlist()
+	local changed = false
+	for h in pairs(M.downloadsFromLog()) do
+		if map[h] ~= "aurora" and not man.tus[h] then map[h] = "aurora"; changed = true end
+	end
+	for _, tu in ipairs(tus) do
+		local h = string.upper(tu.Hash or "")
+		if man.tus[h] then
+			tu.Origin = "release"
+		else
+			tu.Origin = map[h] or "unknown"
+		end
+		tu.Allowlisted = allow[U.hex8(tu.TitleId)] == true
+		tu.Allowed = tu.Origin == "release" or tu.Origin == "community" or tu.Allowlisted
+	end
+	if changed then M.save(map) end
+	return man
+end
+
+-- Record the result of an XboxUnity lookup: hashes that XboxUnity does not
+-- know are "community" TUs. `known` is the set of hashes XboxUnity returned
+-- for that TitleID.
+function M.recordUnity(tus, known)
 	local map = M.load()
 	local changed = false
 	for _, tu in ipairs(tus) do
-		local key = string.upper(tu.Hash ~= "" and tu.Hash or tu.FileName)
-		local mp = drives[string.upper(tu.LiveDeviceId)]
-		local onDisk = mp and FS.exists(mp .. tu.LivePath .. tu.FileName)
-		if onDisk and map[key] ~= "disk" then
-			map[key] = "disk"
+		local h = string.upper(tu.Hash or "")
+		if h ~= "" and not known[h] and map[h] ~= "aurora" and map[h] ~= "community" then
+			map[h] = "community"
 			changed = true
 		end
-		tu.Origin = map[key] or "aurora"
 	end
 	if changed then M.save(map) end
+	return changed
 end
 
 return M

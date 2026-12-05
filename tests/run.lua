@@ -81,6 +81,17 @@ local function fresh()
 	-- live TU folder of GTA IV exists but is empty (Aurora removed the files)
 	FileSystem.CreateDirectory("Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000")
 	FileSystem.CreateDirectory("Game:\\User\\Scripts\\Utility\\LibraryFixer")
+	-- release manifest (tools/make_manifest.py): what each release shipped with
+	FileSystem.WriteFile("Game:\\User\\Scripts\\Utility\\LibraryFixer\\releases.txt", table.concat({
+		"# test manifest",
+		"G\t41410003:33333333\tGamma [RUS]",
+		"T\t41410003:33333333\tD2D2\ttu00000002_00000000\tGamma [RUS]",
+		"G\t41410001:11111111\tAlpha Game (no updates)",
+		"G\t545407F2:4A53F9F6\tGTA IV (RUS-GOD)",
+		"T\t545407F2:4A53F9F6\tB1B1\ttu00000006_00000000\tGTA IV (RUS-GOD)",
+		"G\t545407F2:06759F9C\tGTA EFLC (RUS-GOD)",
+		"T\t545407F2:06759F9C\tB2B2\ttu0000000A_00000000\tGTA EFLC (RUS-GOD)",
+	}, "\r\n") .. "\r\n")
 
 	-- reset module cache so every test starts clean
 	for _, m in ipairs({ "json", "util", "i18n", "config", "db", "fs", "undo", "descfile", "origin", "checks", "actions", "unity", "app" }) do
@@ -216,11 +227,14 @@ test("report on the fixture library", function()
 	ok(findText(r, "tu00000001_00000000 is for base version 1, but Gamma is base version 2"), "base version mismatch reported")
 	-- enabling a TU is opt-in and flags custom builds
 	local g = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 62 end)
-	ok(g and g.optional and g.bulk and not g.risky, "Gamma TU came with the game: bulk-enable allowed")
-	local p = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 65 end)
-	ok(p and p.optional and p.risky and not p.bulk, "TU added via Aurora on a default.xex build is risky")
-	local s = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 66 end)
-	ok(s and s.optional and s.bulk and not s.risky, "community TU next to the game")
+	ok(g and g.optional and g.bulk and g.origin == "release", "Gamma TU shipped with the release: allowed")
+	local p = findFix(r, "tu_blocked", function(fx) return fx.data.tu.Id == 65 end)
+	ok(p and p.blocked and p.origin == "unknown", "TU of unknown origin is blocked")
+	ok(p and string.find(p.info, "41410004", 1, true), "blocked note names the TitleID for tu_allow.txt")
+	local s = findFix(r, "tu_blocked", function(fx) return fx.data.tu.Id == 66 end)
+	ok(s and s.blocked, "unknown until XboxUnity says otherwise")
+	-- Alpha's release shipped without updates, but TU 1 is enabled
+	ok(findText(r, "Alpha Game Title Update #3\" is enabled, but the release %(Alpha Game %(no updates%)%) shipped without updates"), "TU not in a release that had none")
 	ok(g and g.name == "Gamma", "TU fixes are named after the game")
 	local lines = table.concat(CHECKS.render(r, "t"), "\n")
 	ok(string.find(lines, "Problems: " .. r.problems), "summary")
@@ -247,7 +261,7 @@ test("apply every fix, then undo restores the database", function()
 	local applied = 0
 	for _, fx in ipairs(r.fixes) do
 		if fx.kind == "edit_desc" then A.answers = { "A proper description typed on the console keyboard." } end
-		if fx.kind ~= "cover" then
+		if fx.kind ~= "cover" and fx.kind ~= "tu_blocked" then
 			local good, err = ACTIONS.apply(fx)
 			ok(good, fx.kind .. " " .. fx.name .. ": " .. tostring(err))
 			applied = applied + 1
@@ -270,7 +284,7 @@ test("apply every fix, then undo restores the database", function()
 	-- second run: nothing left to fix
 	local r2 = CHECKS.run()
 	local left = {}
-	for _, fx in ipairs(r2.fixes) do if fx.kind ~= "cover" then table.insert(left, fx.kind .. ":" .. fx.name) end end
+	for _, fx in ipairs(r2.fixes) do if fx.kind ~= "cover" and fx.kind ~= "tu_blocked" then table.insert(left, fx.kind .. ":" .. fx.name) end end
 	eq(#left, 0, "fixes left after applying: " .. table.concat(left, ", "))
 
 	-- undo
@@ -452,16 +466,13 @@ test("bundled Main.lua runs", function()
 	ok(A.log[#A.log].title == "Library Fixer test", "main menu shown")
 end)
 
-test("TU origin is remembered and bulk-enabled", function()
+test("XboxUnity lookup allows repacker TUs; bulk enable", function()
 	fresh()
 	local CHECKS = require("checks")
-	CHECKS.run()
-	ok(FileSystem.FileExists(require("origin").path()), "tu_origin.txt written")
-	-- Aurora removes the inactive TU file when the game starts...
-	FileSystem.DeleteFile("Hdd1:\\Content\\0000000000000000\\41410003\\000B0000\\tu00000002_00000000")
-	local g = findFix(CHECKS.run(), "tu_on", function(fx) return fx.data.tu.Id == 62 end)
-	ok(g and g.bulk, "...but the origin is remembered")
-	-- bulk enable through the UI
+	-- 41410005 (Short Desc Game): XboxUnity does not know F2F2 -> repacker's own TU
+	A.http["https://xboxunity.net/Resources/Lib/TitleUpdateInfo.php?titleid=41410005"] = { { body = '{"Type":1,"MediaIDS":[{"MediaID":"55555555","Updates":[{"hash":"0000"}]}]}' } }
+	-- 41410004 (Prince): XboxUnity knows F1F1 -> official TU of unknown origin, stays blocked
+	A.http["https://xboxunity.net/Resources/Lib/TitleUpdateInfo.php?titleid=41410004"] = { { body = '{"Type":1,"MediaIDS":[{"MediaID":"44444444","Updates":[{"hash":"F1F1"}]}]}' } }
 	local App = require("app")
 	local r = CHECKS.run()
 	local req = 0
@@ -469,8 +480,15 @@ test("TU origin is remembered and bulk-enabled", function()
 	A.strictDialogs = true
 	A.answers = { 2, req + 2, 1, 1, 1, 0, 0, 0, 2 }
 	App.main("test")
-	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId IN (62, 66)")[1].n, 2, "bulk enabled")
-	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId = 65")[1].n, 0, "TU added via Aurora not bulk-enabled")
+	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId IN (62, 66)")[1].n, 2, "release + repacker TUs enabled in bulk")
+	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId = 65")[1].n, 0, "official TU of unknown origin stays off")
+	local origins = FileSystem.ReadFile(require("origin").base .. "tu_origin.txt") or ""
+	ok(string.find(origins, "F2F2\tcommunity", 1, true), "remembered as repacker's own")
+	ok(not string.find(origins, "F1F1", 1, true), "official TU not marked")
+	-- tu_allow.txt unblocks a TitleID
+	FileSystem.WriteFile(require("origin").base .. "tu_allow.txt", "# allowed\r\n41410004  Prince, I checked it\r\n")
+	local p = findFix(CHECKS.run(), "tu_on", function(fx) return fx.data.tu.Id == 65 end)
+	ok(p and p.bulk, "allowlisted TitleID can be enabled")
 end)
 
 test("permanent TU + Aurora-managed TU for the same disc", function()
@@ -480,8 +498,9 @@ test("permanent TU + Aurora-managed TU for the same disc", function()
 	local r = CHECKS.run()
 	ok(findText(r, "tu00000006_00000000 is installed permanently"), "permanent TU reported")
 	-- the user then downloads the official TU8 for GTA IV and EFLC in Aurora
+	FileSystem.WriteFile("Game:\\Data\\Logs\\debug.log", '{ "time" : "20:04:01.000", "filter" : "HTTPEndpoint", "message" : "Closing file handle:  Game:\\\\Data\\\\TitleUpdates\\\\4D4F434B53455249414C\\\\545407F2\\\\B7C74692025990E34296A36782908293573A9A5C\\\\TU_1A581VI_000000O000000.0000000000206 - Success" }\r\n')
 	A.sql([[INSERT INTO TitleUpdates (Id, DisplayName, FileName, LiveDeviceId, LivePath, TitleId, MediaId, BaseVersion, Version, Hash, BackupPath, FileSize) VALUES
-		(70, 'GTA IV Title Update 8', 'TU_1A581VI_000000O000000.0000000000206', '4D4F434B53455249414C', '\Cache\', 0x545407F2, 0x4A53F9F6, 6, 8, 'B7C7', 'Game:\x', '3.5 MB'),
+		(70, 'GTA IV Title Update 8', 'TU_1A581VI_000000O000000.0000000000206', '4D4F434B53455249414C', '\Cache\', 0x545407F2, 0x4A53F9F6, 6, 8, 'B7C74692025990E34296A36782908293573A9A5C', 'Game:\x', '3.5 MB'),
 		(71, 'GTA IV Title Update 8', 'TU_1A581VI_0000018000000.000000000020A', '4D4F434B53455249414C', '\Cache\', 0x545407F2, 0x06759F9C, 10, 8, '409B', 'Game:\y', '2.2 MB');
 		INSERT INTO settings.ActiveTitleUpdates (TitleUpdateId) VALUES (70)]], false)
 	r = CHECKS.run()
@@ -490,6 +509,10 @@ test("permanent TU + Aurora-managed TU for the same disc", function()
 	ok(off, "official TU conflicting with the permanent one can be disabled")
 	ok(findText(r, "two different updates for one game"), "conflict reported")
 	ok(not findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 71 end), "EFLC duplicate not offered")
+	local t70
+	for _, tu in ipairs(r.state.tus) do if tu.Id == 70 then t70 = tu end end
+	ok(t70 and t70.Origin == "aurora", "download found in Aurora's log")
+	ok(not findText(r, "Title Update 8\" is enabled, but the release"), "conflict not reported twice")
 end)
 
 test("confirmations fit on one screen", function()
