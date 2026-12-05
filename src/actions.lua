@@ -92,6 +92,40 @@ handlers.tu_forget = function(fx)
 	return true, nil, { restart = true }
 end
 
+-- Remove a TU that no installed game can use: its live file and Aurora's
+-- cache copy are moved to <script>\Removed\<hash>\ (not deleted), then the
+-- database rows go. Undo moves the files back and restores the rows.
+M.removedDir = "Removed\\"
+handlers.tu_remove = function(fx, ctx)
+	local tu = fx.data.tu
+	local base = (ctx and ctx.base) or FS.withslash(Script.GetBasePath())
+	local qdir = base .. M.removedDir .. (tu.Hash ~= "" and tu.Hash or ("TU" .. tu.Id)) .. "\\"
+	FS.mkdirs(qdir)
+	local drives = FS.drives()
+	local mp = drives[string.upper(tu.LiveDeviceId)]
+	local live = mp and (mp .. tu.LivePath .. tu.FileName) or ""
+	local movedLive, movedCache = "", ""
+	if live ~= "" and FS.exists(live) then
+		if not FS.move(live, qdir .. "live_" .. tu.FileName) then return false, "move failed: " .. live end
+		movedLive = qdir .. "live_" .. tu.FileName
+	end
+	if tu.BackupPath ~= "" and FS.exists(tu.BackupPath) then
+		if not FS.move(tu.BackupPath, qdir .. "cache_" .. tu.FileName) then return false, "move failed: " .. tu.BackupPath end
+		movedCache = qdir .. "cache_" .. tu.FileName
+	end
+	UNDO.record("tu_unremove", {
+		Id = tu.Id, DisplayName = tu.DisplayName, FileName = tu.FileName, LiveDeviceId = tu.LiveDeviceId,
+		LivePath = tu.LivePath, TitleId = U.hex8(tu.TitleId), MediaId = U.hex8(tu.MediaId),
+		BaseVersion = tu.BaseVersion, Version = tu.Version, Hash = tu.Hash, BackupPath = tu.BackupPath,
+		FileSize = tu.FileSize, active = tu.Active and 1 or 0,
+		live = live, movedLive = movedLive, movedCache = movedCache,
+	})
+	local ok1, e1 = DB.exec("DELETE FROM ActiveTitleUpdates WHERE TitleUpdateId = " .. U.sqlnum(tu.Id))
+	local ok2, e2 = DB.exec("DELETE FROM TitleUpdates WHERE Id = " .. U.sqlnum(tu.Id))
+	if not (ok1 and ok2) then return false, e1 or e2 or "sql" end
+	return true, nil, { restart = true }
+end
+
 -- Copy one TU from Aurora's cache into its live folder, verify it, then stop
 -- Aurora from managing it (so Aurora no longer removes it on game launch).
 function M.massApplyOne(tu, drives)
@@ -185,6 +219,15 @@ undoers.tu_restore = function(f)
 		FS.delete(f.live) -- Aurora puts the active TU back on the next game launch
 	end
 	return true
+end
+
+undoers.tu_unremove = function(f)
+	if f.movedLive and f.movedLive ~= "" then FS.move(f.movedLive, f.live) end
+	if f.movedCache and f.movedCache ~= "" then
+		FS.mkdirs(string.match(f.BackupPath, "^(.*\\)") or f.BackupPath)
+		FS.move(f.movedCache, f.BackupPath)
+	end
+	return undoers.tu_restore(f)
 end
 
 -- Roll back the records of one log in reverse order.

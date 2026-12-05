@@ -69,6 +69,10 @@ function M.delete(path)
 	return call(FileSystem.DeleteFile, path) == true
 end
 
+function M.move(src, dst)
+	return call(FileSystem.MoveFile, src, dst, false) == true
+end
+
 function M.rename(a, b)
 	return call(FileSystem.Rename, a, b) == true
 end

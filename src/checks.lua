@@ -304,6 +304,16 @@ function M.titleUpdates(st)
 					before = L("active"), after = L("not_active"), data = { tu = tu },
 				} })
 			end
+			-- No game with this TitleID is installed: the update can never load.
+			-- Offer to remove it (files go to the script's Removed\ folder).
+			for _, tu in ipairs(tus) do
+				finding(out, "info", tu.DisplayName, L("tu_no_game", U.hex8(tid)), { {
+					kind = "tu_remove", optional = true, group = "foreign", bulk = true,
+					title = L("fx_remove_tu"), name = tu.DisplayName,
+					before = L("tu_listed", tu.DisplayName), after = L("tu_removed_to"),
+					data = { tu = tu },
+				} })
+			end
 		elseif shared[tid] and #mediaWithTu > 1 then
 			-- Several discs with their own TUs under one TitleID: Aurora can keep
 			-- only one active, so offer Mass Apply of the latest TU per disc.
