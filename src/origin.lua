@@ -64,7 +64,7 @@ function M.load()
 	local map = {}
 	for _, line in ipairs(readLines(M.base .. "tu_origin.txt")) do
 		local hash, origin = string.match(line, "^(%x+)\t(%a+)")
-		if hash and (origin == "aurora" or origin == "community") then map[string.upper(hash)] = origin end
+		if hash and (origin == "aurora" or origin == "community" or origin == "disk") then map[string.upper(hash)] = origin end
 	end
 	return map
 end
@@ -91,8 +91,26 @@ function M.downloadsFromLog()
 	return found
 end
 
+-- Is this TU's file sitting in the game's own Content\...\<TitleID>\000B0000
+-- folder (where releases put their updates)? Hdd1:\Cache does not count: it is
+-- where Xbox Live / dashboards / Aurora put downloaded updates.
+local function inGameFolder(tu, drives)
+	local mp = drives[string.upper(tu.LiveDeviceId or "")]
+	if not mp then return false end
+	local lp = string.upper(tu.LivePath or "")
+	if not string.find(lp, "^\\CONTENT\\0000000000000000\\" .. U.hex8(tu.TitleId) .. "\\000B0000\\$") then return false end
+	return FS.exists(mp .. tu.LivePath .. tu.FileName)
+end
+
 -- Fill tu.Origin and tu.Allowed for every TU; remember new facts.
-function M.annotate(tus)
+--
+-- "disk": a *disabled* TU whose file is in the game's 000B0000 folder and
+-- that Aurora's log does not show as downloaded. An update downloaded through
+-- Aurora reaches that folder only after it was enabled and the game started,
+-- so a disabled one found there came with the release. (Aurora deletes it at
+-- the next launch, which is why the fact is remembered.)
+function M.annotate(tus, drives)
+	drives = drives or {}
 	local map = M.load()
 	local man = M.manifest()
 	local allow = M.allowlist()
@@ -102,13 +120,17 @@ function M.annotate(tus)
 	end
 	for _, tu in ipairs(tus) do
 		local h = string.upper(tu.Hash or "")
+		if h ~= "" and not man.tus[h] and map[h] == nil and not tu.Active and inGameFolder(tu, drives) then
+			map[h] = "disk"
+			changed = true
+		end
 		if man.tus[h] then
 			tu.Origin = "release"
 		else
 			tu.Origin = map[h] or "unknown"
 		end
 		tu.Allowlisted = allow[U.hex8(tu.TitleId)] == true
-		tu.Allowed = tu.Origin == "release" or tu.Origin == "community" or tu.Allowlisted
+		tu.Allowed = tu.Origin == "release" or tu.Origin == "community" or tu.Origin == "disk" or tu.Allowlisted
 	end
 	if changed then M.save(map) end
 	return man

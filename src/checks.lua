@@ -24,8 +24,8 @@ function M.load()
 	local st = {}
 	st.items = DB.content()
 	st.tus = DB.titleUpdates()
-	st.manifest = ORIGIN.annotate(st.tus)
 	st.drives = FS.drives()
+	st.manifest = ORIGIN.annotate(st.tus, st.drives)
 	st.hidden = DB.hidden()
 	st.profiles = DB.profiles()
 	st.byId = {}
@@ -442,11 +442,17 @@ function M.titleUpdates(st)
 	local man = st.manifest or { games = {}, gameTus = {} }
 	for _, tu in ipairs(st.tus) do
 		local key = U.hex8(tu.TitleId) .. ":" .. U.hex8(tu.MediaId)
-		if tu.Active and not tu.reported and not tu.Allowed and man.games[key] then
-			local game = (st.byTitle[tu.TitleId] and st.byTitle[tu.TitleId][1].Name) or U.hex8(tu.TitleId)
-			local shipped = 0
-			for _ in pairs(man.gameTus[key] or {}) do shipped = shipped + 1 end
-			finding(out, "warn", game, L(shipped == 0 and "tu_not_in_release_none" or "tu_not_in_release", tu.DisplayName, man.games[key]), { {
+		if tu.Active and not tu.reported and not tu.Allowed and (man.games[key] or tu.Origin == "aurora") and st.byTitle[tu.TitleId] then
+			local game = st.byTitle[tu.TitleId][1].Name
+			local text
+			if man.games[key] then
+				local shipped = 0
+				for _ in pairs(man.gameTus[key] or {}) do shipped = shipped + 1 end
+				text = L(shipped == 0 and "tu_not_in_release_none" or "tu_not_in_release", tu.DisplayName, man.games[key])
+			else
+				text = L("tu_downloaded_active", tu.DisplayName)
+			end
+			finding(out, "warn", game, text, { {
 				kind = "tu_off", title = L("fx_disable_tu"), name = game,
 				before = L("active") .. ": " .. tu.DisplayName, after = L("not_active") .. " (" .. L("origin_" .. tu.Origin) .. ")",
 				data = { tu = tu },

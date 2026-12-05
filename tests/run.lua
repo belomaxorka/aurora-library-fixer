@@ -231,8 +231,8 @@ test("report on the fixture library", function()
 	local p = findFix(r, "tu_blocked", function(fx) return fx.data.tu.Id == 65 end)
 	ok(p and p.blocked and p.origin == "unknown", "TU of unknown origin is blocked")
 	ok(p and string.find(p.info, "41410004", 1, true), "blocked note names the TitleID for tu_allow.txt")
-	local s = findFix(r, "tu_blocked", function(fx) return fx.data.tu.Id == 66 end)
-	ok(s and s.blocked, "unknown until XboxUnity says otherwise")
+	local s = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 66 end)
+	ok(s and s.bulk and s.origin == "disk", "disabled TU found in the game's own folder came with the release")
 	-- Alpha's release shipped without updates, but TU 1 is enabled
 	ok(findText(r, "Alpha Game Title Update #3\" is enabled, but the release %(Alpha Game %(no updates%)%) shipped without updates"), "TU not in a release that had none")
 	ok(g and g.name == "Gamma", "TU fixes are named after the game")
@@ -474,6 +474,9 @@ end)
 
 test("XboxUnity lookup allows repacker TUs; bulk enable", function()
 	fresh()
+	-- Aurora already deleted Short Desc Game's TU file from the game folder
+	-- (game launched with the TU disabled), so only XboxUnity can tell
+	FileSystem.DeleteFile("Hdd1:\\Content\\0000000000000000\\41410005\\000B0000\\tu00000001_00000000")
 	local CHECKS = require("checks")
 	-- 41410005 (Short Desc Game): XboxUnity does not know F2F2 -> repacker's own TU
 	A.http["https://xboxunity.net/Resources/Lib/TitleUpdateInfo.php?titleid=41410005"] = { { body = '{"Type":1,"MediaIDS":[{"MediaID":"55555555","Updates":[{"hash":"0000"}]}]}' } }
@@ -495,6 +498,58 @@ test("XboxUnity lookup allows repacker TUs; bulk enable", function()
 	FileSystem.WriteFile(require("origin").base .. "tu_allow.txt", "# allowed\r\n41410004  Prince, I checked it\r\n")
 	local p = findFix(CHECKS.run(), "tu_on", function(fx) return fx.data.tu.Id == 65 end)
 	ok(p and p.bulk, "allowlisted TitleID can be enabled")
+end)
+
+test("origin rules: scenario matrix", function()
+	-- Every way a TU can end up in Aurora's database, and what Library Fixer
+	-- must conclude. Unsafe = an update that did not come with the game being
+	-- allowed; that must never happen.
+	local S = "4D4F434B53455249414C"
+	local scenarios = {
+		-- name, LivePath kind, active, file present, in download log, in manifest, allowlisted, expected origin, expected allowed
+		{ "release TU, official, in manifest", "game", false, true, false, true, false, "release", true },
+		{ "release TU, official, no manifest, disabled, file in game folder", "game", false, true, false, false, false, "disk", true },
+		{ "release TU, file already deleted by Aurora, no manifest", "game", false, false, false, false, false, "unknown", false },
+		{ "release TU enabled by the user, no manifest", "game", true, true, false, false, false, "unknown", false },
+		{ "TU in Hdd1:\\Cache (downloaded earlier by Xbox Live/dashboard)", "cache", false, true, false, false, false, "unknown", false },
+		{ "Aurora download, not enabled (file only in Aurora's cache)", "cache", false, false, true, false, false, "aurora", false },
+		{ "Aurora download, enabled and game started (file copied to game folder)", "game", true, true, true, false, false, "aurora", false },
+		{ "Aurora download, enabled+started, log already rotated", "game", true, true, false, false, false, "unknown", false },
+		{ "Aurora download, enabled+started, then disabled, log present", "game", false, true, true, false, false, "aurora", false },
+		{ "Aurora download of a TU that is also in the release (manifest)", "cache", true, false, true, true, false, "release", true },
+		{ "unknown origin, TitleID allowlisted", "cache", false, false, false, false, true, "unknown", true },
+	}
+	for i, sc in ipairs(scenarios) do
+		fresh()
+		local tid = string.format("5A5A%04X", i)
+		local hash = string.format("%040X", i)
+		local file = "tu00000001_00000000"
+		local live = sc[2] == "game" and ("\\Content\\0000000000000000\\" .. tid .. "\\000B0000\\") or "\\Cache\\"
+		A.sql("INSERT INTO TitleUpdates (Id, DisplayName, FileName, LiveDeviceId, LivePath, TitleId, MediaId, BaseVersion, Version, Hash, BackupPath, FileSize) VALUES ("
+			.. (900 + i) .. ", 'S" .. i .. "', '" .. file .. "', '" .. S .. "', '" .. live .. "', 0x" .. tid .. ", 0x12345678, 1, 1, '" .. hash .. "', 'Game:\\z', '1 KB')", false)
+		if sc[3] then A.sql("INSERT INTO settings.ActiveTitleUpdates (TitleUpdateId) VALUES (" .. (900 + i) .. ")", false) end
+		if sc[4] then FileSystem.WriteFile("Hdd1:" .. live .. file, "tu") end
+		if sc[5] then
+			FileSystem.WriteFile("Game:\\Data\\Logs\\debug.log.last", '{ "filter" : "HTTPEndpoint", "message" : "Closing file handle:  Game:\\\\Data\\\\TitleUpdates\\\\' .. S .. '\\\\' .. tid .. '\\\\' .. hash .. '\\\\' .. file .. ' - Success" }\r\n')
+		end
+		if sc[6] then FileSystem.WriteFile(require("origin").base .. "releases.txt", "T\t" .. tid .. ":12345678\t" .. hash .. "\t" .. file .. "\tRelease\r\n") end
+		if sc[7] then FileSystem.WriteFile(require("origin").base .. "tu_allow.txt", tid .. "\r\n") end
+		local st = require("checks").load()
+		local tu
+		for _, t in ipairs(st.tus) do if t.Id == 900 + i then tu = t end end
+		eq(tu and tu.Origin, sc[8], sc[1] .. ": origin")
+		eq(tu and tu.Allowed, sc[9], sc[1] .. ": allowed")
+	end
+	-- the "disk" fact survives Aurora deleting the file at the next launch
+	fresh()
+	A.sql("INSERT INTO TitleUpdates (Id, DisplayName, FileName, LiveDeviceId, LivePath, TitleId, MediaId, BaseVersion, Version, Hash, BackupPath, FileSize) VALUES (950, 'R', 'tu00000001_00000000', '" .. S .. "', '\\Content\\0000000000000000\\5A5A0099\\000B0000\\', 0x5A5A0099, 1, 1, 1, '" .. string.rep("AB", 20) .. "', 'Game:\\z', '1 KB')", false)
+	FileSystem.WriteFile("Hdd1:\\Content\\0000000000000000\\5A5A0099\\000B0000\\tu00000001_00000000", "tu")
+	require("checks").load()
+	FileSystem.DeleteFile("Hdd1:\\Content\\0000000000000000\\5A5A0099\\000B0000\\tu00000001_00000000")
+	local st = require("checks").load()
+	local tu
+	for _, t in ipairs(st.tus) do if t.Id == 950 then tu = t end end
+	ok(tu and tu.Origin == "disk" and tu.Allowed, "disk origin remembered after Aurora deleted the file")
 end)
 
 test("permanent TU + Aurora-managed TU for the same disc", function()
