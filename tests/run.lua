@@ -448,6 +448,25 @@ test("bundled Main.lua runs", function()
 	ok(A.log[#A.log].title == "Library Fixer test", "main menu shown")
 end)
 
+test("permanent TU + Aurora-managed TU for the same disc", function()
+	fresh()
+	local CHECKS, ACTIONS = require("checks"), require("actions")
+	ok(ACTIONS.apply(findFix(CHECKS.run(), "mass_apply")), "mass apply")
+	local r = CHECKS.run()
+	ok(findText(r, "tu00000006_00000000 is installed permanently"), "permanent TU reported")
+	-- the user then downloads the official TU8 for GTA IV and EFLC in Aurora
+	A.sql([[INSERT INTO TitleUpdates (Id, DisplayName, FileName, LiveDeviceId, LivePath, TitleId, MediaId, BaseVersion, Version, Hash, BackupPath, FileSize) VALUES
+		(70, 'GTA IV Title Update 8', 'TU_1A581VI_000000O000000.0000000000206', '4D4F434B53455249414C', '\Cache\', 0x545407F2, 0x4A53F9F6, 6, 8, 'B7C7', 'Game:\x', '3.5 MB'),
+		(71, 'GTA IV Title Update 8', 'TU_1A581VI_0000018000000.000000000020A', '4D4F434B53455249414C', '\Cache\', 0x545407F2, 0x06759F9C, 10, 8, '409B', 'Game:\y', '2.2 MB');
+		INSERT INTO settings.ActiveTitleUpdates (TitleUpdateId) VALUES (70)]], false)
+	r = CHECKS.run()
+	ok(not findFix(r, "mass_apply"), "no second mass apply")
+	local off = findFix(r, "tu_off", function(fx) return fx.data.tu.Id == 70 end)
+	ok(off, "official TU conflicting with the permanent one can be disabled")
+	ok(findText(r, "two different updates for one game"), "conflict reported")
+	ok(not findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 71 end), "EFLC duplicate not offered")
+end)
+
 test("confirmations fit on one screen", function()
 	for _, lang in ipairs({ "en", "ru" }) do
 		fresh()

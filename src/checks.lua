@@ -271,9 +271,23 @@ function M.titleUpdates(st)
 		-- and base version it was built for (the file name tuXXXXXXXX_ carries
 		-- the base version), so mismatching TUs are never candidates.
 		local perMedia = {}
+		-- base versions already covered by a permanently installed TU file
+		local permanent = {}
+		do
+			local managedNames = {}
+			for _, tu in ipairs(tus) do managedNames[string.upper(tu.FileName)] = true end
+			for _, file in ipairs(items and M.liveTuFiles(tid) or {}) do
+				if not managedNames[string.upper(file)] then
+					local b = tonumber(string.match(file, "^[tT][uU](%x%x%x%x%x%x%x%x)_"), 16)
+					if b then permanent[b] = true end
+				end
+			end
+		end
 		for _, tu in ipairs(tus) do
 			local it = items and mediaInstalled[tu.MediaId]
-			if items and (it or tu.MediaId == 0) then
+			if permanent[tu.BaseVersion] or permanent[tu.BaseVersion % 256] then
+				-- handled by the permanent-TU check below
+			elseif items and (it or tu.MediaId == 0) then
 				-- ContentItems.BaseVersion sometimes holds the full version (0xA02)
 				-- while the TU carries only its low byte (2): compare both ways.
 				if it and it.BaseVersion > 0 and tu.BaseVersion > 0 and it.BaseVersion ~= tu.BaseVersion
@@ -374,6 +388,50 @@ function M.titleUpdates(st)
 			if tu.BackupPath ~= "" and not FS.exists(tu.BackupPath) then
 				finding(out, "warn", tu.DisplayName, L("tu_no_backup", tu.FileName))
 			end
+		end
+	end
+
+	-- Title updates installed permanently (Mass Apply or copied by hand): files
+	-- in the game's 000B0000 folder that Aurora does not manage. Aurora's list
+	-- does not show them. If Aurora also has an *active* TU for the same disc
+	-- (same base version), two different updates compete for one game.
+	for _, tid in ipairs(U.keys(st.byTitle)) do
+		local managed, activeByBase = {}, {}
+		for _, tu in ipairs(byTitle[tid] or {}) do
+			managed[string.upper(tu.FileName)] = true
+			if tu.Active then
+				activeByBase[tu.BaseVersion] = tu
+				activeByBase[tu.BaseVersion % 256] = activeByBase[tu.BaseVersion % 256] or tu
+			end
+		end
+		for _, file in ipairs(M.liveTuFiles(tid)) do
+			if not managed[string.upper(file)] then
+				local base = tonumber(string.match(file, "^[tT][uU](%x%x%x%x%x%x%x%x)_"), 16)
+				local game = st.byTitle[tid][1].Name
+				local rival = base and activeByBase[base]
+				if rival then
+					finding(out, "warn", game, L("tu_permanent_conflict", file, rival.DisplayName), { {
+						kind = "tu_off", title = L("fx_disable_tu"), name = rival.DisplayName,
+						before = L("active"), after = L("not_active") .. " (" .. L("tu_keep_permanent", file) .. ")",
+						data = { tu = rival },
+					} })
+				else
+					finding(out, "info", game, L("tu_permanent", file))
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- tuXXXXXXXX_* files in Content\0000000000000000\<TitleID>\000B0000 on every
+-- content drive.
+function M.liveTuFiles(tid)
+	local out = {}
+	for _, mp in ipairs(C.contentDrives) do
+		local dir = mp .. "\\Content\\0000000000000000\\" .. U.hex8(tid) .. "\\000B0000"
+		for _, f in ipairs(FS.files(dir)) do
+			if string.find(f, "^[tT][uU]%x%x%x%x%x%x%x%x_") then table.insert(out, f) end
 		end
 	end
 	return out

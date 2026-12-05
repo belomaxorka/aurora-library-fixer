@@ -32,4 +32,7 @@ C.unity = {
 -- Aurora's GameData folder (covers, backgrounds, screenshots).
 C.gameDataDir = "Game:\\Data\\GameData\\"
 
+-- Drives whose Content\0000000000000000 holds games and title updates.
+C.contentDrives = { "Hdd1:" }
+
 return C
