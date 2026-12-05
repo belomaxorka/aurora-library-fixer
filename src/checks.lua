@@ -543,23 +543,42 @@ end
 -- Plain-text rendering (report.txt and the on-screen pages).
 function M.render(report, version)
 	local lines = {}
-	local required = 0
-	for _, fx in ipairs(report.fixes) do
-		if not fx.optional and fx.kind ~= "cover" then required = required + 1 end
+	-- problems (warnings) first, each with what can be done; then the details
+	local problems, fixable = {}, 0
+	for _, s in ipairs(report.sections) do
+		for _, f in ipairs(s.findings) do
+			if f.level == "warn" then
+				table.insert(problems, f)
+				for _, fx in ipairs(f.fixes) do
+					if fx.kind ~= "cover" and fx.kind ~= "tu_blocked" then fixable = fixable + 1 break end
+				end
+			end
+		end
 	end
 	table.insert(lines, "Library Fixer " .. tostring(version or ""))
-	table.insert(lines, L("report_summary", #report.state.items, report.problems, required))
+	table.insert(lines, L("report_summary", #report.state.items, #problems, fixable))
 	if report.state.coverCheckUnavailable then
 		table.insert(lines, "(" .. L("sec_cover") .. ": " .. C.gameDataDir .. " ?)")
 	end
+	if #problems > 0 then
+		table.insert(lines, "")
+		table.insert(lines, "== " .. L("sec_problems") .. " (" .. #problems .. ") ==")
+		for _, f in ipairs(problems) do
+			local how = f.fixes[1] and (" -> " .. f.fixes[1].title) or ""
+			table.insert(lines, "[!] " .. f.name .. ": " .. f.text .. how)
+		end
+	end
 	for _, s in ipairs(report.sections) do
-		if #s.findings > 0 then
+		local infos = {}
+		for _, f in ipairs(s.findings) do
+			if f.level ~= "warn" then table.insert(infos, f) end
+		end
+		if #infos > 0 then
 			table.insert(lines, "")
-			table.insert(lines, "== " .. s.title .. " (" .. #s.findings .. ") ==")
-			for _, f in ipairs(s.findings) do
-				local mark = f.level == "warn" and "[!] " or "[i] "
+			table.insert(lines, "== " .. s.title .. " (" .. #infos .. ") ==")
+			for _, f in ipairs(infos) do
 				local fx = #f.fixes > 0 and " *" or ""
-				table.insert(lines, mark .. f.name .. ": " .. f.text .. fx)
+				table.insert(lines, "[i] " .. f.name .. ": " .. f.text .. fx)
 			end
 		end
 	end

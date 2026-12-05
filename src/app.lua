@@ -233,7 +233,7 @@ function App.optionalMenu()
 		local bulk = {}
 		for _, fx in ipairs(list) do if fx.bulk then table.insert(bulk, fx) end end
 		local items, actions = {}, {}
-		if #bulk > 1 then
+		if #bulk >= 1 then
 			table.insert(items, L("fix_bulk", #bulk))
 			table.insert(actions, function() App.enableBulk(bulk) end)
 		end

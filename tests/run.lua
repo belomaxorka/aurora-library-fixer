@@ -645,6 +645,34 @@ test("TU with another MediaID but the game's base version fits (GTA V)", functio
 	ok(not findText(r, "another disc version %(MediaID 0C48794E%)"), "no wrong-media warning")
 end)
 
+test("bulk enable is offered even for a single allowed update; report lists problems first", function()
+	fresh()
+	-- only Gamma's TU (release) stays allowed
+	FileSystem.DeleteFile("Hdd1:\\Content\\0000000000000000\\41410005\\000B0000\\tu00000001_00000000")
+	local CHECKS, App = require("checks"), require("app")
+	local r = CHECKS.run()
+	local req = 0
+	for _, fx in ipairs(r.fixes) do if fx.kind ~= "cover" and not fx.optional then req = req + 1 end end
+	A.strictDialogs = true
+	-- main menu -> fix menu -> disabled updates -> (look) -> back -> back -> exit
+	A.answers = { 2, req + 2, 0, 0, 0 }
+	App.main("test")
+	local seen
+	for _, e in ipairs(A.log) do
+		if e.kind == "list" and e.title == "Enable a title update (one game at a time)" then seen = e.items end
+	end
+	ok(seen and seen[1] == "Enable all allowed updates (1)", "bulk entry shown for one update: " .. tostring(seen and seen[1]))
+	-- report: problems first, with the suggested fix
+	local lines = CHECKS.render(r, "t")
+	local text = table.concat(lines, "\n")
+	ok(string.find(lines[2], "Problems: " .. r.problems, 1, true), "summary counts problems")
+	ok(string.find(text, "== Problems (", 1, true), "problems block")
+	local p = string.find(text, "== Problems (", 1, true)
+	local d = string.find(text, "== Descriptions (", 1, true) or math.huge
+	ok(p and p < d, "problems before details")
+	ok(string.find(text, "deletes it when the game starts unless the update is enabled -> Enable title update", 1, true), "problem shows its fix")
+end)
+
 test("confirmations fit on one screen", function()
 	for _, lang in ipairs({ "en", "ru" }) do
 		fresh()
