@@ -51,7 +51,7 @@ function M.fetch(url, relPath, validate, label)
 		if canceled() then return nil, "canceled" end
 		local ok, r
 		if relPath then ok, r = pcall(Http.Get, url, relPath) else ok, r = pcall(Http.Get, url) end
-		local good, err = false, nil
+		local good, err = false
 		if not ok then
 			err = tostring(r)
 		elseif type(r) ~= "table" then

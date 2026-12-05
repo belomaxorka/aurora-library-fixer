@@ -237,11 +237,11 @@ function A.install()
 	Http = {
 		Get = function(url, rel)
 			table.insert(A.httpCalls, url)
-			local list = A.http[url]
+			local responses = A.http[url]
 			local resp
-			if type(list) == "table" and #list > 0 then
-				resp = list[1]
-				if #list > 1 then table.remove(list, 1) end
+			if type(responses) == "table" and #responses > 0 then
+				resp = responses[1]
+				if #responses > 1 then table.remove(responses, 1) end
 			else
 				return { Success = false }
 			end
