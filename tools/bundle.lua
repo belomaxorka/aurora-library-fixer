@@ -5,6 +5,7 @@
 
 local version = arg[1] or "dev"
 local outdir = arg[2] or "dist/LibraryFixer"
+local loadstring = loadstring or load -- luacheck: ignore
 
 local MODULES = { "json", "util", "i18n", "config", "db", "fs", "undo", "checks", "actions", "unity", "app" }
 

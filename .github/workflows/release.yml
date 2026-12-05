@@ -13,18 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install Lua 5.1, sqlite3
+      - name: Install Lua 5.3, sqlite3
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq lua5.1 sqlite3 zip
+          sudo apt-get install -y -qq lua5.3 sqlite3 zip
 
       - name: Tests
-        run: lua5.1 tests/run.lua
+        run: lua5.3 tests/run.lua
 
       - name: Build package
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          lua5.1 tools/bundle.lua "$VERSION" dist/LibraryFixer
+          lua5.3 tools/bundle.lua "$VERSION" dist/LibraryFixer
           cp assets/icon.png dist/LibraryFixer/
           cp LICENSE dist/LibraryFixer/LICENSE.txt
           mkdir -p dist/ApiProbe && cp probe/ApiProbe/Main.lua dist/ApiProbe/

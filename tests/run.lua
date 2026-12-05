@@ -73,6 +73,8 @@ local function fresh()
 	FileSystem.WriteFile(tuc .. "4E4E0001\\C1C1\\TU_1AAAAAA_0000004000000.0000000000081", string.rep("c", 32))
 	FileSystem.WriteFile(tuc .. "41410003\\D2D2\\tu00000002_00000000", string.rep("d", 32))
 	FileSystem.WriteFile(tuc .. "584111F7\\E1E1\\tu00000009_00000000", string.rep("m", 32))
+	FileSystem.WriteFile(tuc .. "41410004\\F1F1\\tu00000001_00000000", string.rep("p", 32))
+	FileSystem.WriteFile(tuc .. "41410005\\F2F2\\tu00000001_00000000", string.rep("s", 32))
 	-- live TU folder of GTA IV exists but is empty (Aurora removed the files)
 	FileSystem.CreateDirectory("Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000")
 	FileSystem.CreateDirectory("Game:\\User\\Scripts\\Utility\\LibraryFixer")
@@ -193,6 +195,22 @@ test("report on the fixture library", function()
 	ok(not findFix(r, "tu_off", function(fx) return fx.data.tu.Id == 64 end), "Minecraft (negative MediaId) TU is fine")
 	ok(findText(r, "multi active") or findText(r, "2 title updates enabled for one TitleID"), "multi active reported")
 	ok(findText(r, "tu00000001_00000000 is for base version 1, but Gamma is base version 2"), "base version mismatch reported")
+	-- enabling a TU is opt-in and flags custom builds
+	local g = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 62 end)
+	ok(g and g.optional and not g.risky, "Gamma TU optional, official, not risky")
+	local p = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 65 end)
+	ok(p and p.optional and p.risky, "official TU on a default.xex build is risky")
+	local s = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 66 end)
+	ok(s and s.optional and not s.risky and string.find(s.info, "translator"), "community TU recognised")
+	ok(g and g.name == "Gamma", "TU fixes are named after the game")
+	local CHECKS = require("checks")
+	local lines = table.concat(CHECKS.render(r, "t"), "\n")
+	ok(string.find(lines, "Problems: " .. r.problems), "summary")
+	for _, sec in ipairs(r.sections) do
+		for _, f in ipairs(sec.findings) do
+			if f.fixes[1] and f.fixes[1].kind == "tu_on" then ok(f.level == "info", "inactive TU is not a problem") end
+		end
+	end
 end)
 
 test("mass apply is refused when both TUs need the same file name", function()
@@ -332,7 +350,7 @@ test("UI: report, fix menu, undo menu", function()
 	local idx
 	local n = 0
 	for _, fx in ipairs(r.fixes) do
-		if fx.kind ~= "cover" then
+		if fx.kind ~= "cover" and not fx.optional then
 			n = n + 1
 			if fx.kind == "rename" and fx.data.id == 131 then idx = n end
 		end

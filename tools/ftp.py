@@ -29,14 +29,18 @@ def connect():
 
 
 def listdir(f, path):
+    """File/dir names in path. Aurora's FTP answers NLST in LIST format, so parse LIST."""
     f.cwd(path)
+    lines = []
+    f.retrlines("LIST", lines.append)
     names = []
-    f.retrlines("NLST", names.append)
-    if not names:
-        lines = []
-        f.retrlines("LIST", lines.append)
-        names = [l.split(None, 8)[-1] for l in lines if l.strip()]
-    return [n.rsplit("/", 1)[-1] for n in names if n not in (".", "..")]
+    for l in lines:
+        parts = l.split(None, 8)
+        if len(parts) == 9 and l[:1] in "-dl":
+            names.append(parts[8])
+        elif l.strip():
+            names.append(l.strip())
+    return [n for n in names if n not in (".", "..")]
 
 
 def mkdirs(f, path):

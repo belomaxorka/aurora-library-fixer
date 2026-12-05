@@ -1,4 +1,6 @@
-std = "lua51"
+-- "min" = only what exists in every Lua version, so 5.1-only globals such as
+-- unpack/loadstring are flagged (Aurora 0.7b runs Lua 5.3).
+std = "min"
 max_line_length = false
 unused_args = false
 

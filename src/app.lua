@@ -9,6 +9,9 @@ local UNDO = require("undo")
 local UNITY = require("unity")
 local L = I.L
 
+-- Aurora 0.7b runs Lua 5.3 (no global unpack); the tests run 5.1.
+local unpack = table.unpack or unpack -- luacheck: ignore
+
 local App = {}
 App.version = "dev"
 App.base = ""
@@ -108,32 +111,57 @@ function App.applyFixes(list)
 end
 
 local function fixable(report)
-	local out = {}
+	local required, optional = {}, {}
 	for _, fx in ipairs(report.fixes) do
-		if fx.kind ~= "cover" then table.insert(out, fx) end
+		if fx.kind ~= "cover" then
+			if fx.optional then table.insert(optional, fx) else table.insert(required, fx) end
+		end
 	end
-	return out
+	return required, optional
+end
+
+-- Opt-in title updates: one game per pick, never "apply all".
+function App.optionalMenu()
+	while true do
+		local _, list = fixable(App.scan())
+		if #list == 0 then
+			msg(L("app"), L("fix_optional_none"))
+			return
+		end
+		local items = {}
+		for _, fx in ipairs(list) do
+			table.insert(items, U.ucut((fx.risky and "(!) " or "") .. fx.name, 70))
+		end
+		local k = popup(L("fix_optional_pick"), items)
+		if not k then return end
+		App.applyFixes({ list[k] })
+	end
 end
 
 function App.fixMenu()
 	while true do
 		local report = App.scan()
-		local list = fixable(report)
-		if #list == 0 then
+		local list, optional = fixable(report)
+		if #list == 0 and #optional == 0 then
 			msg(L("app"), L("report_empty"))
 			return
 		end
-		local items = { L("fix_apply_all", #list) }
+		local items, actions = {}, {}
+		if #list > 0 then
+			table.insert(items, L("fix_apply_all", #list))
+			table.insert(actions, function() App.applyFixes(list) end)
+		end
 		for _, fx in ipairs(list) do
 			table.insert(items, U.ucut(fx.title .. ": " .. fx.name, 70))
+			table.insert(actions, function() App.applyFixes({ fx }) end)
+		end
+		if #optional > 0 then
+			table.insert(items, L("fix_optional", #optional))
+			table.insert(actions, App.optionalMenu)
 		end
 		local k = popup(L("fix_pick"), items)
 		if not k then return end
-		if k == 1 then
-			App.applyFixes(list)
-		else
-			App.applyFixes({ list[k - 1] })
-		end
+		actions[k]()
 	end
 end
 
@@ -190,8 +218,9 @@ function App.undoMenu()
 end
 
 function App.finish()
-	if App.changed and Script.SetRefreshListOnExit then
-		Script.SetRefreshListOnExit(true)
+	if App.changed then
+		local refresh = Script.SetRefreshListOnExit or Script.RefreshListOnExit
+		if refresh then pcall(refresh, true) end
 	end
 	if App.needRestart then
 		if msg(L("app"), L("restart_prompt"), L("btn_yes"), L("btn_no")) == 1 then

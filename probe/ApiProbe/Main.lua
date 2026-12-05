@@ -29,6 +29,17 @@ local function log(name, ...)
 	local line = name .. ": " .. table.concat(vals, " | ")
 	table.insert(out, line)
 	if Script.SetStatus then Script.SetStatus(name) end
+	-- save after every line so an error later never loses results
+	pcall(FileSystem.WriteFile, Script.GetBasePath() .. "probe_result.txt", table.concat(out, "\r\n") .. "\r\n")
+end
+
+-- Names of the functions a library table exposes.
+local function api(tbl)
+	local names = {}
+	if type(tbl) ~= "table" then return tostring(tbl) end
+	for k, v in pairs(tbl) do table.insert(names, tostring(k) .. (type(v) == "function" and "()" or "")) end
+	table.sort(names)
+	return table.concat(names, " ")
 end
 
 local function try(name, fn)
@@ -49,6 +60,13 @@ end
 function main()
 	local base = Script.GetBasePath()
 	log("base", base)
+	for _, lib in ipairs({ "Script", "Content", "FileSystem", "Aurora", "Sql", "Http", "Profile", "Thread", "AuroraUI", "Dvd" }) do
+		log("api." .. lib, api(_G[lib]))
+	end
+	local globals = {}
+	for k in pairs(_G) do table.insert(globals, tostring(k)) end
+	table.sort(globals)
+	log("globals", table.concat(globals, " "))
 	try("dash", function() return Aurora.GetDashVersion() end)
 	try("language", function() return Aurora.GetCurrentLanguage() end)
 	try("langpack", function() return Sql.ExecuteFetchRows("SELECT Value FROM SystemSettings WHERE Name = 'LanguagePack'") end)
@@ -84,7 +102,7 @@ function main()
 	save()
 
 	-- Profiles
-	try("profile.xuid0", function() return Profile.GetXUID(0) end)
+	try("profile.xuid1", function() return Profile.GetXUID(1) end)
 
 	-- Content
 	try("content.getinfo_noarg", function() return Content.GetInfo() end)
@@ -143,8 +161,10 @@ function main()
 			.. "Note which game was highlighted before you opened Utilities.\nRun the test?",
 			"Skip", "Run test")
 		if type(r) == "table" and r.Button == 2 then
-			try("content.setasset", function() return Content.SetAsset(coverPath, 4) end)
-			Script.SetRefreshListOnExit(true)
+			try("content.setasset(path,4)", function() return Content.SetAsset(coverPath, 4) end)
+			try("content.setasset(path,4,0)", function() return Content.SetAsset(coverPath, 4, 0) end)
+			local refresh = Script.SetRefreshListOnExit or Script.RefreshListOnExit
+			if refresh then pcall(refresh, true) end
 		else
 			log("content.setasset", "skipped")
 		end

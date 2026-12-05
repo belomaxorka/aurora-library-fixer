@@ -223,6 +223,24 @@ local function latest(list)
 end
 M.latest = latest
 
+-- A game installed as a plain folder with default.xex (not a GOD/XBLA
+-- container) is usually an extracted or repacked build, often with a
+-- translation or fixes applied to the executable.
+function M.isCustomBuild(it)
+	if not it then return false end
+	return string.lower(it.Executable) == "default.xex"
+end
+
+-- Title updates made by translators/repackers (they target a specific build).
+local COMMUNITY_MARKERS = { "rus", "r%.g%.", "rusfix", "port", "fix", "\209\128\209\131\209\129" }
+function M.isCommunityTu(tu)
+	local n = U.lower(tu.DisplayName)
+	for _, m in ipairs(COMMUNITY_MARKERS) do
+		if string.find(n, "%f[%w]" .. m) or (m == "\209\128\209\131\209\129" and string.find(n, m)) then return true end
+	end
+	return false
+end
+
 -- 5. Title updates ----------------------------------------------------------
 function M.titleUpdates(st)
 	local out = {}
@@ -318,10 +336,26 @@ function M.titleUpdates(st)
 				finding(out, "warn", (items[1] and items[1].Name) or U.hex8(tid), L("tu_multi_active", #activeList))
 			end
 			if #activeList == 0 and #mediaWithTu > 0 then
+				-- Not a problem as such: the game simply runs without the update.
+				-- Enabling is opt-in, one game at a time, because repacks with
+				-- translations/fixes can break under an official TU.
 				local best = latest(perMedia[mediaWithTu[1]])
-				finding(out, "warn", best.DisplayName, L("tu_inactive", best.FileName), { {
-					kind = "tu_on", title = L("fx_enable_tu"), name = best.DisplayName,
-					before = L("not_active"), after = L("active"), data = { tu = best },
+				local it = mediaInstalled[best.MediaId] or items[1]
+				local custom = M.isCustomBuild(it)
+				local community = M.isCommunityTu(best)
+				local note
+				if community then
+					note = L("tu_note_community")
+				elseif custom then
+					note = L("tu_note_custom")
+				else
+					note = L("tu_note_official")
+				end
+				finding(out, "info", it.Name, L("tu_inactive", best.DisplayName) .. (custom and (" [" .. L("custom_build") .. "]") or ""), { {
+					kind = "tu_on", optional = true, title = L("fx_enable_tu"), name = it.Name,
+					before = L("not_active"), after = L("active") .. ": " .. best.DisplayName,
+					info = note, risky = custom and not community,
+					data = { tu = best },
 				} })
 			end
 		end
@@ -362,8 +396,12 @@ end
 -- Plain-text rendering (report.txt and the on-screen pages).
 function M.render(report, version)
 	local lines = {}
+	local required = 0
+	for _, fx in ipairs(report.fixes) do
+		if not fx.optional and fx.kind ~= "cover" then required = required + 1 end
+	end
 	table.insert(lines, "Library Fixer " .. tostring(version or ""))
-	table.insert(lines, L("report_summary", #report.state.items, report.problems, #report.fixes))
+	table.insert(lines, L("report_summary", #report.state.items, report.problems, required))
 	if report.state.coverCheckUnavailable then
 		table.insert(lines, "(" .. L("sec_cover") .. ": " .. C.gameDataDir .. " ?)")
 	end

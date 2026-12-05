@@ -115,7 +115,7 @@ function DB.profiles()
 		for _, r in ipairs(DB.rows("SELECT DISTINCT ProfileId AS p FROM " .. t)) do add(r.p) end
 	end
 	if Profile and Profile.GetXUID then
-		for i = 0, 3 do
+		for i = 1, 4 do
 			local ok, x = pcall(Profile.GetXUID, i)
 			if ok and type(x) == "string" and not string.find(x, "^0*$") and not string.find(x, "^0[xX]0*$") then add(x) end
 		end

@@ -11,27 +11,34 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Aurora 0.7b runs Lua 5.3; 5.1 keeps the code portable to older builds.
+        lua: ["5.3", "5.1"]
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install Lua 5.1, luacheck, sqlite3
+      - name: Install Lua ${{ matrix.lua }}, luacheck, sqlite3
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq lua5.1 lua-check sqlite3
+          sudo apt-get install -y -qq lua${{ matrix.lua }} lua-check sqlite3
 
       - name: Lint
         run: luacheck src tests tools probe
 
       - name: Tests (Aurora API emulator + SQLite fixture)
-        run: lua5.1 tests/run.lua
+        run: lua${{ matrix.lua }} tests/run.lua
 
       - name: Build script package
+        if: matrix.lua == '5.3'
         run: |
-          lua5.1 tools/bundle.lua "ci-${GITHUB_SHA::7}" dist/LibraryFixer
+          lua5.3 tools/bundle.lua "ci-${GITHUB_SHA::7}" dist/LibraryFixer
           cp assets/icon.png dist/LibraryFixer/
           cp LICENSE dist/LibraryFixer/LICENSE.txt
 
       - uses: actions/upload-artifact@v4
+        if: matrix.lua == '5.3'
         with:
           name: LibraryFixer-ci
           path: dist/LibraryFixer
