@@ -249,6 +249,20 @@ function M.titleUpdates(st)
 		local items = st.byTitle[tid]
 		local mediaInstalled = {}
 		for _, it in ipairs(items or {}) do mediaInstalled[it.MediaId] = it end
+		-- Which installed game does a TU belong to? Same MediaID, or - since the
+		-- console matches updates by TitleID and base version - an installed disc
+		-- of this TitleID with the same (known) base version. Example: every
+		-- XboxUnity TU for GTA V names disc 1's MediaID, also for the play disc.
+		local function fit(tu)
+			if mediaInstalled[tu.MediaId] then return mediaInstalled[tu.MediaId] end
+			for _, it in ipairs(items or {}) do
+				if it.BaseVersion > 0 and tu.BaseVersion > 0
+					and (it.BaseVersion == tu.BaseVersion or it.BaseVersion % 256 == tu.BaseVersion % 256) then
+					return it
+				end
+			end
+			return nil
+		end
 		local activeList = {}
 		for _, tu in ipairs(tus) do if tu.Active then table.insert(activeList, tu) end end
 
@@ -269,7 +283,7 @@ function M.titleUpdates(st)
 			end
 		end
 		for _, tu in ipairs(tus) do
-			local it = items and mediaInstalled[tu.MediaId]
+			local it = items and fit(tu)
 			-- TUs covered by a permanently installed file are handled by the
 			-- permanent-TU check below
 			local covered = permanent[tu.BaseVersion] or permanent[tu.BaseVersion % 256]
@@ -346,7 +360,7 @@ function M.titleUpdates(st)
 			end
 		else
 			for _, tu in ipairs(activeList) do
-				if tu.MediaId ~= 0 and not mediaInstalled[tu.MediaId] then
+				if tu.MediaId ~= 0 and not fit(tu) then
 					tu.reported = true
 					finding(out, "warn", tu.DisplayName, L("tu_wrong_media", U.hex8(tu.MediaId), tu.FileName), { {
 						kind = "tu_off", title = L("fx_disable_tu"), name = tu.DisplayName,

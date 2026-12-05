@@ -35,24 +35,29 @@ def say(s=""):
 f = ftp.connect()
 
 
-def head(path, n=0x400):
-    """First n bytes of a remote file (the transfer is aborted after that)."""
-    data = b""
-    conn = f.transfercmd("RETR " + path)
+class _Enough(Exception):
+    pass
+
+
+def head(path, n=0x1000):
+    """First n bytes of a remote file. Aurora's FTP does not support aborting a
+    transfer cleanly, so the download is cut off and the session reopened."""
+    global f
+    buf = bytearray()
+
+    def cb(chunk):
+        buf.extend(chunk)
+        if len(buf) >= n:
+            raise _Enough()
     try:
-        while len(data) < n:
-            chunk = conn.recv(n - len(data))
-            if not chunk:
-                break
-            data += chunk
-    finally:
-        conn.close()
+        f.retrbinary("RETR " + path, cb, blocksize=0x1000)
+    except _Enough:
         try:
-            f.voidresp()
+            f.close()
         except Exception:
-            # aborted transfer: the server may answer 426/451; reconnect to be safe
             pass
-    return data
+        f = ftp.connect()
+    return bytes(buf[:n])
 
 
 def stfs(b):
@@ -87,7 +92,7 @@ for n in ("content.db", "settings.db"):
 db = sqlite3.connect(os.path.join(OUT, "content.db"))
 db.execute("attach ? as s", (os.path.join(OUT, "settings.db"),))
 games = {}
-for tid, mid, base, name in db.execute("select printf('%08X',TitleId), printf('%08X',MediaId), BaseVersion, TitleName from ContentItems"):
+for tid, mid, base, name in db.execute("select printf('%08X',TitleId & 4294967295), printf('%08X',MediaId & 4294967295), BaseVersion, TitleName from ContentItems"):
     games.setdefault(tid, []).append((mid, base, name))
 active = {r[0] for r in db.execute("select TitleUpdateId from s.ActiveTitleUpdates")}
 db_tus = {}
@@ -145,7 +150,11 @@ for loc, path, size, info in found:
     if not inst:
         fit = "NO SUCH GAME INSTALLED"
     elif not any(g[0] == mid for g in inst):
-        fit = f"other disc/region (MediaID {mid}; installed: {', '.join(g[0] for g in inst)})"
+        same_base = [g for g in inst if g[1] and (g[1] == base or g[1] % 256 == base % 256)]
+        if same_base:
+            fit = f"fits {same_base[0][2]} by base version {base} (MediaID {mid} differs, the console matches by TitleID+base)"
+        else:
+            fit = f"other disc/region (MediaID {mid}; installed: {', '.join(g[0] for g in inst)})"
     else:
         g = [g for g in inst if g[0] == mid][0]
         fit = f"fits {g[2]}" + ("" if (g[1] == base or g[1] % 256 == base % 256 or not g[1]) else f" (base {base} vs game {g[1]}!)")

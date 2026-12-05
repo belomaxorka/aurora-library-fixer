@@ -634,6 +634,17 @@ test("title update scan re-registers permanent files: Mass Apply again", functio
 	eq(FileSystem.ReadFile(live .. "tu0000000A_00000000"), string.rep("E", 96), "EFLC TU still in place")
 end)
 
+test("TU with another MediaID but the game's base version fits (GTA V)", function()
+	fresh()
+	A.sql("UPDATE ContentItems SET BaseVersion = 9 WHERE Id = 122", false)
+	A.sql([[INSERT INTO TitleUpdates (Id, DisplayName, FileName, LiveDeviceId, LivePath, TitleId, MediaId, BaseVersion, Version, Hash, BackupPath, FileSize) VALUES
+		(85, 'Grand Theft Auto V Title Update', 'tu00000009_00000000', '4D4F434B53455249414C', '\Content\0000000000000000\545408A7\000B0000\', 0x545408A7, 0x0C48794E, 9, 27, 'C5C5', '', '125 MB');
+		INSERT INTO settings.ActiveTitleUpdates (TitleUpdateId) VALUES (85)]], false)
+	local r = require("checks").run()
+	ok(not findFix(r, "tu_off", function(fx) return fx.data.tu.Id == 85 and not fx.optional end), "not flagged as another disc version")
+	ok(not findText(r, "another disc version %(MediaID 0C48794E%)"), "no wrong-media warning")
+end)
+
 test("confirmations fit on one screen", function()
 	for _, lang in ipairs({ "en", "ru" }) do
 		fresh()
