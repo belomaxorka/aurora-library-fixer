@@ -44,7 +44,7 @@ end
 
 handlers.edit_desc = function(fx)
 	local d = fx.data
-	local text = keyboard(fx.title, fx.prompt or fx.name, d.old)
+	local text = d.new or keyboard(fx.title, fx.prompt or fx.name, d.old)
 	if not text then return false, "canceled" end
 	UNDO.record("desc", { id = d.id, old = d.old })
 	return setDescription(d.id, text)

@@ -24,10 +24,9 @@ C.unity = {
 	delays = { 2, 5, 15, 30, 60 }, -- seconds before attempt 2, 3, 4, 5...
 	downloadDir = "Covers\\",       -- relative to the script folder
 	queueFile = "unity_queue.txt",
+	-- "setasset": apply downloaded covers with Content.SetAsset (asks first).
 	-- "none": only download covers into the script folder.
-	-- "setasset": also call Content.SetAsset (only after ApiProbe confirmed
-	-- which game it targets on your Aurora version).
-	applyMode = "none",
+	applyMode = "setasset",
 }
 
 -- Aurora's GameData folder (covers, backgrounds, screenshots).

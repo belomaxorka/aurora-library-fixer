@@ -5,6 +5,7 @@ local DB = require("db")
 local FS = require("fs")
 local I = require("i18n")
 local C = require("config")
+local DESC = require("descfile")
 local L = I.L
 
 local M = {}
@@ -38,6 +39,8 @@ end
 -- 1. Descriptions -----------------------------------------------------------
 function M.descriptions(st)
 	local out = {}
+	local fromFile = DESC.load()
+	local missing = {}
 	for _, it in ipairs(st.items) do
 		if C.metadataGroups[it.ContentGroup] then
 			local d = U.trim(it.Description)
@@ -50,14 +53,18 @@ function M.descriptions(st)
 				text = L("desc_short", U.ulen(d), U.ucut(d, 40))
 			end
 			if text then
+				local new = DESC.lookup(fromFile, it)
+				if not new then table.insert(missing, it) end
 				finding(out, "warn", it.Name, text, { {
 					kind = "edit_desc", title = L("fx_desc"), name = it.Name, prompt = L("fx_desc_prompt", it.Name),
-					before = d == "" and "-" or U.ucut(d, 60), after = "...",
-					data = { id = it.Id, old = it.Description },
+					before = d == "" and "-" or U.ucut(d, 60),
+					after = new and U.ucut(new, 120) or L("desc_after_keyboard", DESC.name),
+					data = { id = it.Id, old = it.Description, new = new },
 				} })
 			end
 		end
 	end
+	st.descriptionsTemplate = DESC.template(missing)
 	return out
 end
 
@@ -307,11 +314,13 @@ function M.titleUpdates(st)
 				names[fname] = true
 				table.insert(chosen, tu)
 			end
-			local before, after = {}, {}
+			local before = {}
 			for _, tu in ipairs(chosen) do
-				table.insert(before, tu.FileName .. " (" .. (tu.Active and L("active") or L("not_active")) .. ")")
-				table.insert(after, tu.FileName .. " (" .. L("installed", tu.LivePath) .. ")")
+				local game = mediaInstalled[tu.MediaId]
+				table.insert(before, (game and game.Name or U.hex8(tu.MediaId)) .. ": " .. tu.FileName
+					.. " (" .. (tu.Active and L("active") or L("not_active")) .. ")")
 			end
+			local after = { L("mass_after", #chosen, (string.gsub(chosen[1].LivePath, "^.*\\(.-\\.-)\\$", "%1"))) }
 			if clash then
 				-- both TUs would need the same file name in the same folder
 				finding(out, "warn", U.hex8(tid), L("shared_tu_clash", U.hex8(tid)))

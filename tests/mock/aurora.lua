@@ -152,8 +152,11 @@ function A.install()
 			A.sql("UPDATE ContentItems SET Description = '" .. string.gsub(s, "'", "''") .. "' WHERE Id = " .. id, false)
 			return true
 		end,
-		SetAsset = function(path, kind)
-			table.insert(A.assets, { path = path, kind = kind })
+		SetAsset = function(id, path, kind, index)
+			-- Aurora 0.7b: SetAsset(contentId, imagePath, assetType[, index])
+			if type(id) ~= "number" then error("bad argument #1 to 'SetAsset' (number expected, got " .. type(id) .. ")", 0) end
+			if type(path) ~= "string" then error("bad argument #2 to 'SetAsset' (string expected, got " .. type(path) .. ")", 0) end
+			table.insert(A.assets, { id = id, path = path, kind = kind, index = index })
 			return true
 		end,
 		GetInfo = function(id)

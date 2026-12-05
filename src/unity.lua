@@ -200,12 +200,23 @@ function M.run(items, progress)
 	return res
 end
 
--- Apply a downloaded cover. Content.SetAsset has no content id parameter;
--- C.unity.applyMode decides whether to call it (see README / ApiProbe).
+-- Apply a downloaded cover to a content item. On Aurora 0.7b the signature is
+-- Content.SetAsset(contentId, ...) with 3 or 4 arguments; the order of path
+-- and asset type is tried both ways (a wrong order fails the type check
+-- before anything is changed).
 function M.apply(item, path)
-	if C.unity.applyMode ~= "setasset" then return false, "disabled" end
-	local ok, r = pcall(Content.SetAsset, path, 4)
-	return ok and r ~= false
+	local BOXART = 4 -- AssetFlag.Boxart
+	local lastErr = "?"
+	for _, args in ipairs({ { item.Id, path, BOXART }, { item.Id, BOXART, path } }) do
+		local ok, r = pcall(Content.SetAsset, args[1], args[2], args[3])
+		if ok then
+			if r == false then return false, "SetAsset returned false" end
+			return true
+		end
+		lastErr = tostring(r)
+		if not string.find(lastErr, "bad argument") then break end
+	end
+	return false, lastErr
 end
 
 return M

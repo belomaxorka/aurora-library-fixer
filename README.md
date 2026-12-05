@@ -25,10 +25,11 @@ A utility script for the [Aurora](https://phoenix.xboxunity.net/) dashboard (Xbo
 | Rename disc 2 | `Max Payne 3` → `Max Payne 3 (Disc 2)` |
 | Hide disc 2 | Hidden for every profile. You start the game from disc 1, and disc swapping works as usual. |
 | Rename by MediaID | `Grand Theft Auto IV` (second entry) → `GTA: Episodes from Liberty City` |
-| Enable title update | Enables the newest TU for each installed game. |
+| Enable title update | Opt-in, one game at a time. Warns about repacks (see the [FAQ](#faq)). |
 | Disable title update | Disables TUs for games that aren't installed or for another disc version. |
 | Mass Apply for shared TitleIDs | Installs the TU of each disc permanently (see the [FAQ](#faq)). |
-| Write a description | Type one in with the on-screen keyboard. |
+| Write a description | From `descriptions.txt` (written on a PC, any language) or with the on-screen keyboard (Latin only). |
+| Change a game's cover | Pick any cover from XboxUnity. |
 
 **Cover downloader with retries.** Downloads missing covers from XboxUnity:
 
@@ -108,21 +109,31 @@ Some XboxUnity pages now redirect to HTTPS, which the console's old TLS stack of
 </details>
 
 <details>
-<summary><b>Covers are downloaded but not applied?</b></summary>
+<summary><b>How are covers applied?</b></summary>
 
-Aurora's `Content.SetAsset` has no "which game" parameter. Until it is confirmed which game it changes on your Aurora version, covers are only saved to `LibraryFixer\Covers\`. Run the bundled **ApiProbe** script to check. Then set `applyMode = "setasset"` in the config at the top of the `config` module in `Main.lua`, or apply the covers with Aurora's own *Edit Cover* screen.
+With Aurora's `Content.SetAsset(contentId, imagePath, assetType)`. The script asks before applying each downloaded cover. Use *Change a game's cover* to pick any cover from XboxUnity for any game. To only download covers into `LibraryFixer\Covers\`, set `applyMode = "none"` in the `config` module of `Main.lua`.
 </details>
 
 <details>
-<summary><b>Can it download missing descriptions?</b></summary>
+<summary><b>Why can't I type a Russian description on the console?</b></summary>
 
-No. XboxUnity has no descriptions, and the Xbox Live catalog Aurora used to read them from is gone. The report lists games with empty descriptions so you can type them in.
+Aurora's on-screen keyboard passes only the low byte of every character to scripts. Latin text survives, but Cyrillic turns into garbage (`тест` → `B5AB`). The report therefore creates `LibraryFixer\descriptions.txt`, listing the games that have no description. Fill it in on a PC (UTF-8, `TITLEID:MEDIAID<TAB>text`), copy it back, and run *Fix problems* again.
+</details>
+
+<details>
+<summary><b>Why are title updates not enabled automatically?</b></summary>
+
+A disabled title update is not an error: the game simply runs without it. Many games are repacks with a translation or fixes, and an official TU can undo them or crash the game, especially when the game is a folder with a modified `default.xex`. So enabling a TU is opt-in, one game at a time, under *Fix problems → Title updates you can enable*. Each TU is labelled as one of three kinds:
+
+- a community TU (RUS, R.G., Fix... in its name), made for that build;
+- **(!)** an official TU on a `default.xex` build (not recommended);
+- an official TU on a GOD container.
 </details>
 
 <details>
 <summary><b>Which Aurora versions are supported?</b></summary>
 
-It is developed and tested on Aurora 0.7b with Dash Launch 3.21. Any Aurora version with utility scripts (0.6b and later) should work. Please [open an issue](https://github.com/belomaxorka/aurora-library-fixer/issues) if it doesn't.
+It is developed and tested on Aurora 0.7b (its scripts run on Lua 5.3) with Dash Launch 3.21. The code also runs on Lua 5.1 for older builds. Please [open an issue](https://github.com/belomaxorka/aurora-library-fixer/issues) if it doesn't work for you.
 </details>
 
 ## Development

@@ -167,6 +167,65 @@ function M.copy(t)
 	return r
 end
 
+-- Split a UTF-8 string into characters.
+local function chars(s)
+	local out = {}
+	for ch in string.gmatch(s, "[\1-\127\194-\244][\128-\191]*") do table.insert(out, ch) end
+	return out
+end
+
+-- Word-wrap text to lines of at most `width` characters (UTF-8 aware).
+-- Existing line breaks are kept; words longer than a line are split.
+function M.wrap(text, width)
+	local lines = {}
+	text = string.gsub(text or "", "\r\n", "\n")
+	for para in string.gmatch(text .. "\n", "(.-)\n") do
+		local line, len = "", 0
+		if para == "" then table.insert(lines, "") end
+		for word in string.gmatch(para, "%S+") do
+			local wl = M.ulen(word)
+			while wl > width do
+				if len > 0 then table.insert(lines, line); line, len = "", 0 end
+				local cs = chars(word)
+				table.insert(lines, table.concat(cs, "", 1, width))
+				word = table.concat(cs, "", width + 1)
+				wl = wl - width
+			end
+			if len == 0 then
+				line, len = word, wl
+			elseif len + 1 + wl <= width then
+				line, len = line .. " " .. word, len + 1 + wl
+			else
+				table.insert(lines, line)
+				line, len = word, wl
+			end
+		end
+		if len > 0 then table.insert(lines, line) end
+	end
+	while #lines > 0 and lines[#lines] == "" do table.remove(lines) end
+	return lines
+end
+
+-- Wrap and cut into pages of `height` lines; returns a list of strings.
+function M.paginate(text, width, height)
+	local lines = M.wrap(text, width)
+	local pages, cur = {}, {}
+	for _, l in ipairs(lines) do
+		if #cur == 0 and l == "" then
+			-- no blank line at the top of a page
+		else
+			table.insert(cur, l)
+			if #cur >= height then
+				table.insert(pages, table.concat(cur, "\n"))
+				cur = {}
+			end
+		end
+	end
+	if #cur > 0 then table.insert(pages, table.concat(cur, "\n")) end
+	if #pages == 0 then pages[1] = "" end
+	return pages
+end
+
 function M.keys(t)
 	local r = {}
 	for k in pairs(t) do table.insert(r, k) end

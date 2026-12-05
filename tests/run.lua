@@ -80,9 +80,10 @@ local function fresh()
 	FileSystem.CreateDirectory("Game:\\User\\Scripts\\Utility\\LibraryFixer")
 
 	-- reset module cache so every test starts clean
-	for _, m in ipairs({ "json", "util", "i18n", "config", "db", "fs", "undo", "checks", "actions", "unity", "app" }) do
+	for _, m in ipairs({ "json", "util", "i18n", "config", "db", "fs", "undo", "descfile", "checks", "actions", "unity", "app" }) do
 		package.loaded[m] = nil
 	end
+	require("descfile").base = "Game:\\User\\Scripts\\Utility\\LibraryFixer\\"
 	local I = require("i18n")
 	I.detect(require("db"))
 	local UNDO = require("undo")
@@ -146,6 +147,20 @@ test("util", function()
 	local s = "a\tb\nc\\d\r"
 	eq(U.unescape(U.escape(s)), s, "escape roundtrip")
 	eq(U.xuid("0xe000aaaabbbbcccc"), "E000AAAABBBBCCCC", "xuid")
+	-- wrapping for Aurora's message box
+	local w = U.wrap("Проверяет библиотеку Авроры и исправляет частые проблемы: нет описания или обложки", 20)
+	for _, l in ipairs(w) do ok(U.ulen(l) <= 20, "wrapped line too long: " .. l) end
+	eq(table.concat(w, " "), "Проверяет библиотеку Авроры и исправляет частые проблемы: нет описания или обложки", "wrap keeps words")
+	local long = U.wrap("\\Content\\0000000000000000\\545407F2\\000B0000\\", 20)
+	eq(#long, 3, "long word split")
+	local pages = U.paginate(string.rep("слово ", 100), 38, 8)
+	ok(#pages > 1, "paginated")
+	for _, p in ipairs(pages) do
+		local n = 0
+		for _ in string.gmatch(p, "[^\n]+") do n = n + 1 end
+		ok(n <= 8, "page height")
+	end
+	eq(#U.wrap("a\n\nb", 10), 3, "blank line kept")
 end)
 
 test("json tolerates trailing garbage", function()
@@ -313,7 +328,57 @@ test("unity: retries, validation, queue", function()
 	local res2 = UNITY.run({ st.byId[102] })
 	eq(#res2.ok, 1, "queued item downloaded")
 	eq(UNITY.queueCount(), 0, "queue empty")
-	eq(C.unity.applyMode, "none", "SetAsset disabled by default")
+	eq(C.unity.applyMode, "setasset", "covers are applied with SetAsset")
+	local good, err = UNITY.apply(st.byId[103], res.ok[1].path)
+	ok(good, "SetAsset: " .. tostring(err))
+	local last = A.assets[#A.assets]
+	ok(last and last.id == 103 and last.kind == 4, "SetAsset(contentId, path, Boxart)")
+end)
+
+test("descriptions from descriptions.txt (Cyrillic-safe)", function()
+	fresh()
+	local DESC, CHECKS, ACTIONS = require("descfile"), require("checks"), require("actions")
+	-- first report writes a template with the games that need a description
+	local r = CHECKS.run()
+	ok(r.state.descriptionsTemplate, "template created")
+	local tpl = FileSystem.ReadFile(DESC.path())
+	ok(tpl and string.find(tpl, "41410004:44444444\t", 1, true) and string.find(tpl, "# Prince", 1, true), "template lists Prince")
+	-- the user fills it in on a PC
+	FileSystem.WriteFile(DESC.path(), "\239\187\191# Prince\r\n41410004:44444444\tПринц Персии (2008).\\nВторая строка.\r\n41410002\tRacing Sim 2 is a racing simulator with a long enough text.\r\n")
+	r = CHECKS.run()
+	ok(not r.state.descriptionsTemplate, "template not overwritten")
+	local fx = findFix(r, "edit_desc", function(f) return f.data.id == 103 end)
+	ok(fx and fx.data.new == "Принц Персии (2008).\nВторая строка.", "description read from file")
+	A.strictDialogs = true
+	A.answers = {}
+	local good = ACTIONS.apply(fx)
+	ok(good, "applied without keyboard")
+	eq(A.query("SELECT Description AS d FROM ContentItems WHERE Id = 103")[1].d, "Принц Персии (2008).\nВторая строка.", "Cyrillic description stored")
+	local fx2 = findFix(r, "edit_desc", function(f) return f.data.id == 102 end)
+	ok(fx2 and fx2.data.new and string.find(fx2.data.new, "racing simulator"), "TitleID-only key works")
+end)
+
+test("UI: change a game's cover", function()
+	fresh()
+	local App = require("app")
+	local jpeg = "\255\216\255\224" .. string.rep("z", 60)
+	A.http["http://xboxunity.net/api/covers/545407F2"] = { { body = '[{"official":true,"rating":"5","filesize":"64","author":"76","url":"http://assets/boxart/212"},{"official":false,"rating":"4","filesize":"64","author":"74","url":"http://assets/boxart/968"}]' } }
+	A.http["http://assets/boxart/968"] = { { body = jpeg } }
+	-- find EFLC (Id 131) in the game picker order
+	local st = require("checks").load()
+	local idx, n = nil, 0
+	for _, it in ipairs(st.items) do
+		if it.ContentGroup ~= 5 then
+			n = n + 1
+			if it.Id == 131 then idx = n end
+		end
+	end
+	A.strictDialogs = true
+	A.answers = { 4, idx, 2, 1, 0 }
+	App.main("test")
+	local last = A.assets[#A.assets]
+	ok(last and last.id == 131, "cover applied to the chosen game")
+	ok(A.refresh, "list refresh")
 end)
 
 test("russian UI strings", function()
@@ -362,7 +427,7 @@ test("UI: report, fix menu, undo menu", function()
 
 	-- undo menu
 	App = require("app")
-	A.answers = { 4, 1, 1, 1, 0 }
+	A.answers = { 5, 1, 1, 1, 0 }
 	App.main("test")
 	eq(A.query("SELECT TitleName AS n FROM ContentItems WHERE Id = 131")[1].n, "Grand Theft Auto IV", "rename undone via UI")
 end)

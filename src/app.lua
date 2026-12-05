@@ -18,13 +18,29 @@ App.base = ""
 App.needRestart = false
 App.changed = false
 
-local function msg(title, text, ...)
-	local buttons = { ... }
-	if #buttons == 0 then buttons = { L("btn_ok") } end
+-- Aurora's message box shows about 8 lines of ~38 characters and does not
+-- scroll, so long texts are wrapped and split into pages.
+local BOX_WIDTH, BOX_LINES = 38, 8
+
+local function box(title, text, buttons)
 	local r = Script.ShowMessageBox(title, text, unpack(buttons))
 	if type(r) ~= "table" then return 0 end
 	return tonumber(r.Button) or 0
 end
+
+-- msg(title, text, button1, button2, ...) -> number of the pressed button of
+-- the last page, or 0 if the user left on an earlier page.
+local function msg(title, text, ...)
+	local buttons = { ... }
+	if #buttons == 0 then buttons = { L("btn_ok") } end
+	local pages = U.paginate(text, BOX_WIDTH, BOX_LINES)
+	local n = #pages
+	for p = 1, n - 1 do
+		if box(title .. "  " .. p .. "/" .. n, pages[p], { L("btn_next"), L("btn_cancel") }) ~= 1 then return 0 end
+	end
+	return box(n > 1 and (title .. "  " .. n .. "/" .. n) or title, pages[n], buttons)
+end
+App.msg = msg
 
 local function popup(title, list)
 	local r = Script.ShowPopupList(title, "-", list)
@@ -40,24 +56,6 @@ local function progress(i, n)
 	if Script.SetProgress and n > 0 then Script.SetProgress(math.floor(i * 100 / n)) end
 end
 
--- Show long text page by page (message boxes have limited room).
-local LINES_PER_PAGE = 12
-local function pages(title, lines)
-	local n = math.max(1, math.ceil(#lines / LINES_PER_PAGE))
-	for p = 1, n do
-		local chunk = {}
-		for i = (p - 1) * LINES_PER_PAGE + 1, math.min(#lines, p * LINES_PER_PAGE) do
-			table.insert(chunk, U.ucut(lines[i], 90))
-		end
-		local t = title .. "  " .. L("page", p, n)
-		if p < n then
-			if msg(t, table.concat(chunk, "\n"), L("btn_next"), L("btn_close")) ~= 1 then return end
-		else
-			msg(t, table.concat(chunk, "\n"), L("btn_close"))
-		end
-	end
-end
-
 function App.scan()
 	status(L("scanning"))
 	local report = CHECKS.run(function(i, n, name) status(L("scanning") .. " " .. name); progress(i, n) end)
@@ -70,13 +68,17 @@ function App.showReport()
 	local lines = CHECKS.render(report, App.version)
 	local path = App.base .. "report.txt"
 	FS.write(path, table.concat(lines, "\r\n") .. "\r\n")
-	if report.problems == 0 then
+	if report.problems == 0 and #report.fixes == 0 then
 		msg(L("app"), L("report_empty") .. "\n\n" .. L("report_saved", path))
 		return
 	end
 	table.insert(lines, "")
 	table.insert(lines, L("report_saved", path))
-	pages(L("menu_report"), lines)
+	if report.state.descriptionsTemplate then
+		table.insert(lines, "")
+		table.insert(lines, L("desc_template", require("descfile").name))
+	end
+	msg(L("report_short"), table.concat(lines, "\n"), L("btn_close"))
 end
 
 local function describe(fx)
@@ -187,14 +189,65 @@ function App.covers(onlyQueue)
 	end
 	local res = UNITY.run(items, function(i, n) progress(i, n) end)
 	local text = L("unity_done", #res.ok, #res.notfound, #res.failed)
-	if #res.ok > 0 then text = text .. "\n\n" .. L("unity_saved_only", App.base .. "Covers\\") end
+	local apply = require("config").unity.applyMode == "setasset"
+	if #res.ok > 0 and not apply then text = text .. "\n\n" .. L("unity_saved_only", App.base .. "Covers\\") end
 	msg(L("unity_title"), text)
-	for _, r in ipairs(res.ok) do
-		if require("config").unity.applyMode == "setasset" then
+	if apply then
+		for _, r in ipairs(res.ok) do
 			if msg(L("unity_title"), L("unity_apply", r.item.Name), L("btn_yes"), L("btn_no")) == 1 then
-				if UNITY.apply(r.item, r.path) then App.changed = true end
+				local ok, err = UNITY.apply(r.item, r.path)
+				if ok then App.changed = true else msg(L("unity_title"), L("cover_failed", tostring(err))) end
 			end
 		end
+	end
+end
+
+-- Pick any game and replace its cover with one from XboxUnity.
+function App.coverForGame()
+	local st = CHECKS.load()
+	local games = {}
+	for _, it in ipairs(st.items) do
+		if it.ContentGroup ~= 5 then table.insert(games, it) end
+	end
+	local names = {}
+	for i, it in ipairs(games) do names[i] = U.ucut(it.Name, 60) end
+	local k = popup(L("cover_pick_game"), names)
+	if not k then return end
+	local it = games[k]
+	status(L("unity_listing", it.Name))
+	local list, err = UNITY.listCovers(it.TitleId)
+	if not list then
+		msg(L("unity_title"), L("cover_failed", tostring(err)))
+		return
+	end
+	local covers = {}
+	for _, c in ipairs(list) do
+		if type(c) == "table" and type(c.url) == "string" then table.insert(covers, c) end
+		if #covers >= 30 then break end
+	end
+	if #covers == 0 then
+		msg(L("unity_title"), L("unity_notfound", it.Name))
+		return
+	end
+	local entries = {}
+	for i, c in ipairs(covers) do
+		local who = (c.official == true or c.official == "1") and L("cover_official") or L("cover_user", tostring(c.author or "?"))
+		entries[i] = L("cover_item", i, who, tostring(c.rating or "-"), math.floor((tonumber(c.filesize) or 0) / 1024))
+	end
+	local ci = popup(L("cover_pick", U.ucut(it.Name, 40)), entries)
+	if not ci then return end
+	status(L("unity_downloading", it.Name))
+	local path, derr = UNITY.downloadCover(it, covers[ci])
+	if not path then
+		msg(L("unity_title"), L("cover_failed", tostring(derr)))
+		return
+	end
+	local ok, aerr = UNITY.apply(it, path)
+	if ok then
+		App.changed = true
+		msg(L("unity_title"), L("cover_applied", it.Name))
+	else
+		msg(L("unity_title"), L("cover_failed", tostring(aerr)))
 	end
 end
 
@@ -235,6 +288,7 @@ function App.main(version)
 	I.detect(DB)
 	UNITY.base = App.base
 	UNITY.status = status
+	require("descfile").base = App.base
 	UNDO.begin(App.base .. "Undo\\")
 	while true do
 		local q = UNITY.queueCount()
@@ -246,6 +300,7 @@ function App.main(version)
 		if q > 0 then
 			table.insert(entries, { L("menu_covers_queue", q), function() App.covers(true) end })
 		end
+		table.insert(entries, { L("menu_cover_game"), App.coverForGame })
 		table.insert(entries, { L("menu_undo"), App.undoMenu })
 		table.insert(entries, { L("menu_settings_info"), function() msg(L("app"), L("about", App.version)) end })
 		local names = {}
