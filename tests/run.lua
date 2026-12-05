@@ -203,7 +203,6 @@ test("report on the fixture library", function()
 	local s = findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 66 end)
 	ok(s and s.optional and not s.risky and string.find(s.info, "translator"), "community TU recognised")
 	ok(g and g.name == "Gamma", "TU fixes are named after the game")
-	local CHECKS = require("checks")
 	local lines = table.concat(CHECKS.render(r, "t"), "\n")
 	ok(string.find(lines, "Problems: " .. r.problems), "summary")
 	for _, sec in ipairs(r.sections) do
