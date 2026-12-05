@@ -1,0 +1,361 @@
+-- tests/run.lua: run from the repository root with Lua 5.1:
+--   lua tests/run.lua
+-- Needs the sqlite3 command-line tool on PATH.
+
+package.path = "./src/?.lua;./tests/?.lua;" .. package.path
+local A = dofile("tests/mock/aurora.lua")
+local WIN = package.config:sub(1, 1) == "\\"
+
+local passed, failed = 0, 0
+local current = "?"
+
+local function ok(cond, what)
+	if cond then
+		passed = passed + 1
+	else
+		failed = failed + 1
+		print("  FAIL [" .. current .. "] " .. tostring(what))
+	end
+	return cond
+end
+
+local function eq(a, b, what)
+	return ok(a == b, (what or "") .. ": expected " .. tostring(b) .. ", got " .. tostring(a))
+end
+
+local function test(name, fn)
+	current = name
+	io.write("- " .. name .. "\n")
+	local good, err = xpcall(fn, debug.traceback)
+	if not good then
+		failed = failed + 1
+		print("  ERROR [" .. name .. "] " .. tostring(err))
+	end
+end
+
+-- Fresh copies of the fixture DBs and drive tree ----------------------------
+local WORK = "tests/.work"
+local SERIAL = "4D4F434B53455249414C"
+
+local function rmrf(p)
+	if WIN then A.sh('if exist "' .. p:gsub("/", "\\") .. '" rmdir /s /q "' .. p:gsub("/", "\\") .. '"')
+	else A.sh('rm -rf "' .. p .. '"') end
+end
+
+local function sqlite(db, file)
+	local out = A.sh('sqlite3 "' .. db .. '" < "' .. file .. '"')
+	assert(not out:find("rror"), out)
+end
+
+local function fresh()
+	rmrf(WORK)
+	A.mkdirp(WORK)
+	local content, settings = WORK .. "/content.db", WORK .. "/settings.db"
+	sqlite(content, "tests/fixtures/content_schema.sql")
+	sqlite(settings, "tests/fixtures/settings_schema.sql")
+	A.setup({ root = WORK, content = content, settings = settings, serial = SERIAL })
+	A.sql(io.open("tests/fixtures/library.sql", "rb"):read("*a"), false)
+
+	local gd = "Game:\\Data\\GameData\\"
+	local function cover(tid, id, file)
+		FileSystem.WriteFile(gd .. tid .. "_" .. string.format("%08X", id) .. "\\" .. (file or "GC1234.asset"), "asset")
+	end
+	cover("41410001", 101); cover("41410002", 102); cover("41410005", 104, "BK0001.asset")
+	cover("454108CE", 110); cover("454108CE", 111); cover("5454086B", 112); cover("5454086B", 113)
+	cover("5454082B", 120); cover("5454082B", 121); cover("545408A7", 122)
+	cover("545407F2", 130); cover("545407F2", 131); cover("41410003", 141); cover("58410001", 150); cover("584111F7", 151)
+	-- TU cache files (61 is intentionally missing)
+	local tuc = "Game:\\Data\\TitleUpdates\\" .. SERIAL .. "\\"
+	FileSystem.WriteFile(tuc .. "41410001\\A1A1\\tu00000003_00000000", string.rep("a", 64))
+	FileSystem.WriteFile(tuc .. "41410001\\A2A2\\tu00000002_00000000", string.rep("b", 64))
+	FileSystem.WriteFile(tuc .. "545407F2\\B1B1\\tu00000006_00000000", string.rep("4", 96))
+	FileSystem.WriteFile(tuc .. "545407F2\\B2B2\\tu0000000A_00000000", string.rep("E", 96))
+	FileSystem.WriteFile(tuc .. "4E4E0001\\C1C1\\TU_1AAAAAA_0000004000000.0000000000081", string.rep("c", 32))
+	FileSystem.WriteFile(tuc .. "41410003\\D2D2\\tu00000002_00000000", string.rep("d", 32))
+	FileSystem.WriteFile(tuc .. "584111F7\\E1E1\\tu00000009_00000000", string.rep("m", 32))
+	-- live TU folder of GTA IV exists but is empty (Aurora removed the files)
+	FileSystem.CreateDirectory("Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000")
+	FileSystem.CreateDirectory("Game:\\User\\Scripts\\Utility\\LibraryFixer")
+
+	-- reset module cache so every test starts clean
+	for _, m in ipairs({ "json", "util", "i18n", "config", "db", "fs", "undo", "checks", "actions", "unity", "app" }) do
+		package.loaded[m] = nil
+	end
+	local I = require("i18n")
+	I.detect(require("db"))
+	local UNDO = require("undo")
+	UNDO.begin("Game:\\User\\Scripts\\Utility\\LibraryFixer\\Undo\\")
+	local UNITY = require("unity")
+	UNITY.base = "Game:\\User\\Scripts\\Utility\\LibraryFixer\\"
+end
+
+-- Canonical dump of everything the script may change (no surrogate ids).
+local function snapshot()
+	local parts = {}
+	local function add(sql)
+		for _, r in ipairs(A.query(sql)) do
+			local keys = {}
+			for k in pairs(r) do table.insert(keys, k) end
+			table.sort(keys)
+			local vals = {}
+			for _, k in ipairs(keys) do table.insert(vals, k .. "=" .. tostring(r[k])) end
+			table.insert(parts, table.concat(vals, ","))
+		end
+		table.insert(parts, "--")
+	end
+	add("SELECT Id, TitleName, Description FROM ContentItems ORDER BY Id")
+	add("SELECT * FROM TitleUpdates ORDER BY Id")
+	add("SELECT TitleUpdateId FROM ActiveTitleUpdates ORDER BY TitleUpdateId")
+	add("SELECT ContentId, ProfileId FROM UserHidden ORDER BY ContentId, ProfileId")
+	return table.concat(parts, "\n")
+end
+
+local function findFix(report, kind, pred)
+	for _, fx in ipairs(report.fixes) do
+		if fx.kind == kind and (not pred or pred(fx)) then return fx end
+	end
+end
+
+local function findText(report, pattern)
+	for _, s in ipairs(report.sections) do
+		for _, f in ipairs(s.findings) do
+			if string.find(f.name .. ": " .. f.text, pattern) then return f end
+		end
+	end
+end
+
+-- ---------------------------------------------------------------------------
+test("util", function()
+	local U = dofile("src/util.lua")
+	eq(U.hex8(-901415015), "CA457F99", "hex8 negative")
+	eq(U.hex8(0x545407F2), "545407F2", "hex8")
+	eq(U.hex8(0xFFFFFFFF), "FFFFFFFF", "hex8 max")
+	eq(U.i32(0xCA457F99), -901415015, "i32")
+	eq(U.sqlint(0xCA457F99), "-901415015", "sqlint")
+	eq(U.u32(-1), 4294967295, "u32")
+	eq(U.basename("Mass Effect 2 (Диск 2)"), U.basename("Mass Effect 2"), "basename RU label")
+	eq(U.basename("Max Payne 3 (Disc 2)"), "max payne 3", "basename EN label")
+	eq(U.basename("Assassin’s Creed® III"), U.basename("assassin’s creed iii"), "basename ®")
+	ok(U.basename("Red Dead Redemption: Undead Nightmare") ~= U.basename("Red Dead Redemption"), "different games")
+	eq(U.lower("ДИСК Ёж"), "диск ёж", "cyrillic lower")
+	ok(U.hasDiscLabel("Max Payne 3 (Диск 2)"), "has RU label")
+	ok(not U.hasDiscLabel("Mass Effect 2"), "no label")
+	eq(U.ulen("Диск"), 4, "ulen")
+	local s = "a\tb\nc\\d\r"
+	eq(U.unescape(U.escape(s)), s, "escape roundtrip")
+	eq(U.xuid("0xe000aaaabbbbcccc"), "E000AAAABBBBCCCC", "xuid")
+end)
+
+test("json tolerates trailing garbage", function()
+	fresh()
+	local UNITY = require("unity")
+	local v = UNITY.decode('[{"a":1}]\0\0garbage')
+	ok(type(v) == "table" and v[1].a == 1, "decoded")
+	eq(UNITY.decode("not json"), nil, "bad json")
+end)
+
+test("report on the fixture library", function()
+	fresh()
+	local CHECKS = require("checks")
+	local r = CHECKS.run()
+	eq(#r.state.items, 17, "items")
+	eq(#r.state.profiles, 2, "profiles")
+	ok(findText(r, "^Racing Sim 2: description is just the publisher"), "FM2-like description")
+	ok(findText(r, "^Prince: no description"), "empty description")
+	ok(findText(r, "^Short Desc Game: description is too short"), "short description")
+	ok(not findText(r, "^Some Homebrew"), "homebrew ignored")
+	ok(findText(r, "^Prince: no cover"), "cover missing (no dir)")
+	ok(findText(r, "^Short Desc Game: no cover"), "cover missing (no GC file)")
+	ok(not findText(r, "^Alpha Game: no cover"), "cover present")
+	-- multi-disc
+	local lab = findFix(r, "rename", function(fx) return fx.data.id == 111 end)
+	ok(lab and lab.data.new == "Mass Effect 2 (Disc 2)", "label ME2 disc 2")
+	ok(findFix(r, "hide", function(fx) return fx.data.id == 111 and #fx.data.profiles == 2 end), "hide ME2 disc 2 for both profiles")
+	ok(not findFix(r, "rename", function(fx) return fx.data.id == 113 end), "MP3 disc 2 already labelled")
+	local h = findFix(r, "hide", function(fx) return fx.data.id == 113 end)
+	ok(h and #h.data.profiles == 1 and h.data.profiles[1] == "E000AAAABBBBCCCC", "hide MP3 disc 2 for missing profile only")
+	ok(findText(r, "separate content %(\"Red Dead Redemption: Undead Nightmare\"%)"), "RDR Undead Nightmare left alone")
+	ok(not findFix(r, "hide", function(fx) return fx.data.id == 121 end), "RDR disc 2 not hidden")
+	ok(findText(r, "only disc 2 of 2"), "GTA V disc 2 only")
+	-- shared TitleID
+	local r130 = findFix(r, "rename", function(fx) return fx.data.id == 130 end)
+	local r131 = findFix(r, "rename", function(fx) return fx.data.id == 131 end)
+	ok(r130 == nil, "GTA IV keeps its (already correct) name")
+	ok(r131 and r131.data.new == "GTA: Episodes from Liberty City", "EFLC renamed by MediaId")
+	local ma = findFix(r, "mass_apply")
+	ok(ma and #ma.data.tus == 2, "mass apply both GTA TUs")
+	-- title updates
+	ok(findFix(r, "tu_off", function(fx) return fx.data.tu.Id == 60 end), "orphan TU disabled")
+	ok(findFix(r, "tu_off", function(fx) return fx.data.tu.Id == 63 end), "wrong-media TU disabled")
+	ok(findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 62 end), "latest Gamma TU enabled")
+	ok(not findFix(r, "tu_on", function(fx) return fx.data.tu.Id == 61 end), "older Gamma TU not enabled")
+	ok(findText(r, "missing from Aurora cache: tu00000001"), "missing cache file reported")
+	ok(not findFix(r, "tu_off", function(fx) return fx.data.tu.Id == 64 end), "Minecraft (negative MediaId) TU is fine")
+	ok(findText(r, "2 title updates enabled for one TitleID"), "multi active reported")
+end)
+
+test("apply every fix, then undo restores the database", function()
+	fresh()
+	local CHECKS, ACTIONS, UNDO = require("checks"), require("actions"), require("undo")
+	local before = snapshot()
+	local r = CHECKS.run()
+	local applied = 0
+	for _, fx in ipairs(r.fixes) do
+		if fx.kind == "edit_desc" then A.answers = { "A proper description typed on the console keyboard." } end
+		if fx.kind ~= "cover" then
+			local good, err = ACTIONS.apply(fx)
+			ok(good, fx.kind .. " " .. fx.name .. ": " .. tostring(err))
+			applied = applied + 1
+		end
+	end
+	ok(applied >= 10, "applied " .. applied)
+	-- effects
+	eq(A.query("SELECT TitleName AS n FROM ContentItems WHERE Id = 111")[1].n, "Mass Effect 2 (Disc 2)", "ME2 renamed")
+	eq(A.query("SELECT TitleName AS n FROM ContentItems WHERE Id = 131")[1].n, "GTA: Episodes from Liberty City", "EFLC renamed")
+	eq(A.query("SELECT COUNT(*) AS n FROM UserHidden WHERE ContentId = 111")[1].n, 2, "ME2 disc 2 hidden x2")
+	eq(A.query("SELECT COUNT(*) AS n FROM UserHidden WHERE ContentId = 113")[1].n, 2, "MP3 disc 2 hidden x2")
+	eq(A.query("SELECT COUNT(*) AS n FROM TitleUpdates WHERE TitleId = 1414793202")[1].n, 0, "GTA TUs no longer managed")
+	local live = "Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000\\"
+	eq(FileSystem.ReadFile(live .. "tu00000006_00000000"), string.rep("4", 96), "GTA IV TU installed")
+	eq(FileSystem.ReadFile(live .. "tu0000000A_00000000"), string.rep("E", 96), "EFLC TU installed")
+	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId IN (60, 63)")[1].n, 0, "bad TUs disabled")
+	eq(A.query("SELECT COUNT(*) AS n FROM ActiveTitleUpdates WHERE TitleUpdateId = 62")[1].n, 1, "Gamma TU enabled")
+	eq(A.query("SELECT Description AS d FROM ContentItems WHERE Id = 103")[1].d, "A proper description typed on the console keyboard.", "description written")
+
+	-- second run: nothing left to fix
+	local r2 = CHECKS.run()
+	local left = {}
+	for _, fx in ipairs(r2.fixes) do if fx.kind ~= "cover" then table.insert(left, fx.kind .. ":" .. fx.name) end end
+	eq(#left, 0, "fixes left after applying: " .. table.concat(left, ", "))
+
+	-- undo
+	local logs = UNDO.list(UNDO.dir)
+	eq(#logs, 1, "one undo log")
+	local records = UNDO.parse(FileSystem.ReadFile(UNDO.dir .. logs[1]))
+	local done, bad = ACTIONS.undo(records)
+	eq(bad, 0, "undo failures")
+	ok(done > 0, "undo count")
+	eq(snapshot(), before, "database identical after undo")
+	ok(not FileSystem.FileExists(live .. "tu00000006_00000000"), "copied TU removed on undo")
+end)
+
+test("mass apply refuses to overwrite a different file", function()
+	fresh()
+	local CHECKS, ACTIONS = require("checks"), require("actions")
+	local live = "Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000\\"
+	FileSystem.WriteFile(live .. "tu00000006_00000000", "something else")
+	local fx = findFix(CHECKS.run(), "mass_apply")
+	local good, err = ACTIONS.apply(fx)
+	ok(not good and string.find(err, "different file"), "conflict detected: " .. tostring(err))
+	eq(A.query("SELECT COUNT(*) AS n FROM TitleUpdates WHERE Id = 50")[1].n, 1, "conflicting TU still managed")
+	eq(FileSystem.ReadFile(live .. "tu00000006_00000000"), "something else", "existing file untouched")
+end)
+
+test("mass apply accepts an identical file already in place", function()
+	fresh()
+	local CHECKS, ACTIONS = require("checks"), require("actions")
+	local live = "Hdd1:\\Content\\0000000000000000\\545407F2\\000B0000\\"
+	FileSystem.WriteFile(live .. "tu00000006_00000000", string.rep("4", 96))
+	local good, err = ACTIONS.apply(findFix(CHECKS.run(), "mass_apply"))
+	ok(good, "applied: " .. tostring(err))
+	eq(A.query("SELECT COUNT(*) AS n FROM TitleUpdates WHERE TitleId = 1414793202")[1].n, 0, "both unmanaged")
+end)
+
+test("unity: retries, validation, queue", function()
+	fresh()
+	local UNITY, C = require("unity"), require("config")
+	local jpeg = "\255\216\255\224" .. string.rep("x", 96)
+	local list103 = '[{"titleid":"41410004","official":false,"rating":"5","filesize":"100","url":"http://assets/boxart/1"},'
+		.. '{"titleid":"41410004","official":true,"rating":"3","filesize":"100","url":"http://assets/boxart/2"}]\0\0junk'
+	A.http["http://xboxunity.net/api/covers/41410004"] = { { fail = true }, { body = "<html>502</html>" }, { body = list103 } }
+	A.http["http://assets/boxart/2"] = { { body = "\255\216\255short" }, { body = jpeg } }
+	A.http["http://xboxunity.net/api/covers/41410005"] = { { body = "[]" } }
+	A.http["http://xboxunity.net/api/covers/41410002"] = { { fail = true } }
+	local st = require("checks").load()
+	local res = UNITY.run({ st.byId[103], st.byId[104], st.byId[102] })
+	eq(#res.ok, 1, "downloaded")
+	eq(#res.notfound, 1, "not found")
+	eq(#res.failed, 1, "failed")
+	ok(res.ok[1] and FileSystem.ReadFile(res.ok[1].path) == jpeg, "valid JPEG saved")
+	-- 2 failed listings (2s + 5s), 1 bad download (2s), 4 failed listings for 102 (2+5+15+30)
+	eq(A.slept, (2 + 5 + 2 + 2 + 5 + 15 + 30) * 1000, "backoff delays")
+	eq(UNITY.queueCount(), 1, "queued for retry")
+	ok(UNITY.loadQueue()[102] ~= nil, "102 in queue")
+	-- retry the queue later: now it works
+	A.http["http://xboxunity.net/api/covers/41410002"] = { { body = '[{"official":true,"filesize":"100","url":"http://assets/boxart/9"}]' } }
+	A.http["http://assets/boxart/9"] = { { body = jpeg } }
+	local res2 = UNITY.run({ st.byId[102] })
+	eq(#res2.ok, 1, "queued item downloaded")
+	eq(UNITY.queueCount(), 0, "queue empty")
+	eq(C.unity.applyMode, "none", "SetAsset disabled by default")
+end)
+
+test("russian UI strings", function()
+	fresh()
+	A.sql("UPDATE SystemSettings SET Value = 'RU-RU.xzp' WHERE Name = 'LanguagePack'", false)
+	local I = require("i18n")
+	eq(I.detect(require("db")), "ru", "language")
+	local r = require("checks").run()
+	local lab = findFix(r, "rename", function(fx) return fx.data.id == 111 end)
+	ok(lab and lab.data.new == "Mass Effect 2 (Диск 2)", "RU disc label")
+	ok(findText(r, "нет описания"), "RU finding text")
+	-- every key exists in both languages
+	for k in pairs(I.strings.en) do ok(I.strings.ru[k] ~= nil, "ru missing " .. k) end
+	for k in pairs(I.strings.ru) do ok(I.strings.en[k] ~= nil, "en missing " .. k) end
+end)
+
+test("UI: report, fix menu, undo menu", function()
+	fresh()
+	local App = require("app")
+	-- main menu -> report -> (pages: Next until Close) -> main menu -> exit
+	A.strictDialogs = false
+	A.answers = { 1, 1, 1, 1, 1, 1, 1, 0 }
+	App.main("test")
+	ok(FileSystem.FileExists("Game:\\User\\Scripts\\Utility\\LibraryFixer\\report.txt"), "report.txt written")
+	local txt = FileSystem.ReadFile("Game:\\User\\Scripts\\Utility\\LibraryFixer\\report.txt")
+	ok(txt and string.find(txt, "Multi%-disc games"), "report has sections")
+	ok(not A.refresh, "nothing changed -> no refresh")
+
+	-- fix menu: pick the EFLC rename only, apply, then leave
+	fresh()
+	App = require("app")
+	local r = require("checks").run()
+	local idx
+	local n = 0
+	for _, fx in ipairs(r.fixes) do
+		if fx.kind ~= "cover" then
+			n = n + 1
+			if fx.kind == "rename" and fx.data.id == 131 then idx = n end
+		end
+	end
+	A.strictDialogs = true
+	A.answers = { 2, idx + 1, 1, 1, 0, 0 }
+	App.main("test")
+	eq(A.query("SELECT TitleName AS n FROM ContentItems WHERE Id = 131")[1].n, "GTA: Episodes from Liberty City", "renamed via UI")
+	ok(A.refresh, "list refresh requested")
+
+	-- undo menu
+	App = require("app")
+	A.answers = { 4, 1, 1, 1, 0 }
+	App.main("test")
+	eq(A.query("SELECT TitleName AS n FROM ContentItems WHERE Id = 131")[1].n, "Grand Theft Auto IV", "rename undone via UI")
+end)
+
+test("bundled Main.lua runs", function()
+	fresh()
+	local lua = (arg and arg[-1]) or "lua"
+	local out = A.sh('"' .. lua .. '" tools/bundle.lua test tests/.work/dist')
+	ok(string.find(out, "wrote"), "bundle: " .. out)
+	local chunk = assert(loadfile("tests/.work/dist/Main.lua"))
+	chunk()
+	eq(scriptTitle, "Library Fixer", "header")
+	eq(scriptVersion, "test", "version")
+	ok(type(main) == "function", "main()")
+	A.strictDialogs = true
+	A.answers = { 0 }
+	main()
+	ok(A.log[#A.log].title == "Library Fixer test", "main menu shown")
+end)
+
+print(string.format("\n%d passed, %d failed", passed, failed))
+os.exit(failed == 0 and 0 or 1)

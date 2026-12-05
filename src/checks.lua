@@ -1,0 +1,355 @@
+-- checks.lua: read-only analysis of the library. Produces findings, each
+-- optionally carrying one or more fixes (applied later by actions.lua).
+local U = require("util")
+local DB = require("db")
+local FS = require("fs")
+local I = require("i18n")
+local C = require("config")
+local L = I.L
+
+local M = {}
+
+local function key(tid, mid) return U.hex8(tid) .. ":" .. U.hex8(mid) end
+
+local function finding(list, level, name, text, fixes)
+	local f = { level = level, name = name, text = text, fixes = fixes or {} }
+	table.insert(list, f)
+	return f
+end
+
+-- Load everything the checks need in one go (also used by actions).
+function M.load()
+	local st = {}
+	st.items = DB.content()
+	st.tus = DB.titleUpdates()
+	st.hidden = DB.hidden()
+	st.profiles = DB.profiles()
+	st.byId = {}
+	st.byTitle = {}
+	for _, it in ipairs(st.items) do
+		st.byId[it.Id] = it
+		local t = st.byTitle[it.TitleId]
+		if not t then t = {}; st.byTitle[it.TitleId] = t end
+		table.insert(t, it)
+	end
+	return st
+end
+
+-- 1. Descriptions -----------------------------------------------------------
+function M.descriptions(st)
+	local out = {}
+	for _, it in ipairs(st.items) do
+		if C.metadataGroups[it.ContentGroup] then
+			local d = U.trim(it.Description)
+			local text
+			if d == "" then
+				text = L("desc_empty")
+			elseif U.lower(d) == U.lower(U.trim(it.Publisher)) or U.lower(d) == U.lower(U.trim(it.Developer)) then
+				text = L("desc_is_publisher", U.ucut(d, 40))
+			elseif U.ulen(d) < C.minDescriptionLength then
+				text = L("desc_short", U.ulen(d), U.ucut(d, 40))
+			end
+			if text then
+				finding(out, "warn", it.Name, text, { {
+					kind = "edit_desc", title = L("fx_desc"), name = it.Name, prompt = L("fx_desc_prompt", it.Name),
+					before = d == "" and "-" or U.ucut(d, 60), after = "...",
+					data = { id = it.Id, old = it.Description },
+				} })
+			end
+		end
+	end
+	return out
+end
+
+-- 2. Covers -----------------------------------------------------------------
+function M.covers(st)
+	local out = {}
+	local dirs = FS.dirs(C.gameDataDir)
+	if #dirs == 0 then
+		st.coverCheckUnavailable = true
+		return out
+	end
+	local set = {}
+	for _, d in ipairs(dirs) do set[string.upper(d)] = true end
+	st.missingCovers = {}
+	for _, it in ipairs(st.items) do
+		if C.metadataGroups[it.ContentGroup] then
+			local dname = U.hex8(it.TitleId) .. "_" .. U.hex8(it.Id)
+			local has = false
+			if set[dname] then
+				for _, f in ipairs(FS.files(C.gameDataDir .. dname)) do
+					if string.find(string.upper(f), "^GC") then has = true break end
+				end
+			end
+			if not has then
+				table.insert(st.missingCovers, it)
+				finding(out, "warn", it.Name, L("cover_missing"), { {
+					kind = "cover", title = L("fx_cover"), name = it.Name,
+					before = L("cover_missing"), after = "XboxUnity",
+					data = { id = it.Id, titleId = it.TitleId },
+				} })
+			end
+		end
+	end
+	return out
+end
+
+local function hiddenProfiles(st, id)
+	local n, missing = 0, {}
+	for _, p in ipairs(st.profiles) do
+		if st.hidden[id .. "|" .. p] then n = n + 1 else table.insert(missing, p) end
+	end
+	return n, missing
+end
+
+-- 3. Multi-disc games -------------------------------------------------------
+function M.multidisc(st)
+	local out = {}
+	local tids = {}
+	for tid, list in pairs(st.byTitle) do
+		for _, it in ipairs(list) do
+			if it.DiscsInSet > 1 then tids[tid] = true break end
+		end
+	end
+	for _, tid in ipairs(U.keys(tids)) do
+		local list = st.byTitle[tid]
+		local first
+		for _, it in ipairs(list) do
+			if it.DiscsInSet > 1 and it.DiscNum == 1 then first = it end
+		end
+		for _, it in ipairs(list) do
+			if it.DiscsInSet > 1 and it.DiscNum >= 2 then
+				if not first then
+					finding(out, "info", it.Name, L("disc_only_n", it.DiscNum, it.DiscsInSet))
+				elseif U.basename(it.Name) ~= U.basename(first.Name) then
+					finding(out, "info", first.Name, L("disc_other_content", it.DiscNum, it.Name))
+				else
+					local fixes = {}
+					local base = first.Name
+					if U.hasDiscLabel(base) then base = string.gsub(base, "%s*%(.-%)%s*$", "") end
+					if not U.hasDiscLabel(it.Name) then
+						finding(out, "warn", it.Name, L("disc_needs_label", it.DiscNum), { {
+							kind = "rename", title = L("fx_label", it.DiscNum), name = it.Name,
+							before = it.Name, after = base .. I.disc_label(it.DiscNum),
+							data = { id = it.Id, old = it.Name, new = base .. I.disc_label(it.DiscNum) },
+						} })
+					end
+					local n, missing = hiddenProfiles(st, it.Id)
+					if #missing > 0 then
+						table.insert(fixes, {
+							kind = "hide", title = L("fx_hide", it.DiscNum), name = it.Name,
+							before = n == 0 and L("shown") or L("hidden", n),
+							after = L("hidden", #st.profiles),
+							data = { id = it.Id, profiles = missing },
+						})
+						finding(out, "warn", it.Name, L("disc_not_hidden", it.DiscNum), fixes)
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- Items that are "one game per entry" (not 2nd+ discs of a set).
+local function singleEntries(list)
+	local r = {}
+	for _, it in ipairs(list) do
+		if it.DiscsInSet <= 1 or it.DiscNum <= 1 then table.insert(r, it) end
+	end
+	return r
+end
+
+-- TitleIDs used by several different games/discs (different MediaIDs).
+function M.sharedTitleIds(st)
+	local shared = {}
+	for tid, list in pairs(st.byTitle) do
+		local media, singles = {}, singleEntries(list)
+		local n = 0
+		for _, it in ipairs(singles) do
+			if it.ContentGroup == 1 and not media[it.MediaId] then media[it.MediaId] = true; n = n + 1 end
+		end
+		if n > 1 then shared[tid] = singles end
+	end
+	st.shared = shared
+	return shared
+end
+
+-- 4. Shared TitleIDs (GTA IV + EFLC) ----------------------------------------
+function M.shared(st)
+	local out = {}
+	local shared = st.shared or M.sharedTitleIds(st)
+	for _, tid in ipairs(U.keys(shared)) do
+		local list = shared[tid]
+		local byName = {}
+		for _, it in ipairs(list) do
+			local b = U.basename(it.Name)
+			byName[b] = (byName[b] or 0) + 1
+		end
+		local names = {}
+		for _, it in ipairs(list) do table.insert(names, it.Name) end
+		local dup = false
+		for _, it in ipairs(list) do
+			if byName[U.basename(it.Name)] > 1 then
+				dup = true
+				local known = C.knownNames[key(it.TitleId, it.MediaId)]
+				local fx = {
+					kind = "rename", title = L("fx_rename"), name = it.Name,
+					before = it.Name, after = known or "?",
+					data = { id = it.Id, old = it.Name, new = known, prompt = L("fx_rename_prompt", U.hex8(it.MediaId)) },
+				}
+				if known and known == it.Name then fx = nil end
+				finding(out, "warn", it.Name .. " [" .. U.hex8(it.MediaId) .. "]",
+					L("shared_same_name", byName[U.basename(it.Name)], it.Name, U.hex8(tid)), fx and { fx } or nil)
+			end
+		end
+		if not dup then
+			finding(out, "info", U.hex8(tid), L("shared_ok", U.hex8(tid), table.concat(names, ", ")))
+		end
+	end
+	return out
+end
+
+local function latest(list)
+	local best
+	for _, tu in ipairs(list) do
+		if not best or tu.Version > best.Version
+			or (tu.Version == best.Version and tu.BaseVersion > best.BaseVersion)
+			or (tu.Version == best.Version and tu.BaseVersion == best.BaseVersion and tu.Id > best.Id) then
+			best = tu
+		end
+	end
+	return best
+end
+M.latest = latest
+
+-- 5. Title updates ----------------------------------------------------------
+function M.titleUpdates(st)
+	local out = {}
+	local shared = st.shared or M.sharedTitleIds(st)
+	local byTitle = {}
+	for _, tu in ipairs(st.tus) do
+		local t = byTitle[tu.TitleId]
+		if not t then t = {}; byTitle[tu.TitleId] = t end
+		table.insert(t, tu)
+	end
+
+	for _, tid in ipairs(U.keys(byTitle)) do
+		local tus = byTitle[tid]
+		local items = st.byTitle[tid]
+		local mediaInstalled = {}
+		for _, it in ipairs(items or {}) do mediaInstalled[it.MediaId] = it end
+		local activeList = {}
+		for _, tu in ipairs(tus) do if tu.Active then table.insert(activeList, tu) end end
+
+		-- TUs per installed MediaId
+		local perMedia = {}
+		for _, tu in ipairs(tus) do
+			if items and (mediaInstalled[tu.MediaId] or tu.MediaId == 0) then
+				local k = tu.MediaId
+				perMedia[k] = perMedia[k] or {}
+				table.insert(perMedia[k], tu)
+			end
+		end
+		local mediaWithTu = U.keys(perMedia)
+
+		if not items then
+			for _, tu in ipairs(activeList) do
+				finding(out, "warn", tu.DisplayName, L("tu_orphan", tu.FileName), { {
+					kind = "tu_off", title = L("fx_disable_tu"), name = tu.DisplayName,
+					before = L("active"), after = L("not_active"), data = { tu = tu },
+				} })
+			end
+		elseif shared[tid] and #mediaWithTu > 1 then
+			-- Several discs with their own TUs under one TitleID: Aurora can keep
+			-- only one active, so offer Mass Apply of the latest TU per disc.
+			local chosen = {}
+			for _, mid in ipairs(mediaWithTu) do table.insert(chosen, latest(perMedia[mid])) end
+			local before, after = {}, {}
+			for _, tu in ipairs(chosen) do
+				table.insert(before, tu.FileName .. " (" .. (tu.Active and L("active") or L("not_active")) .. ")")
+				table.insert(after, tu.FileName .. " (" .. L("installed", tu.LivePath) .. ")")
+			end
+			finding(out, "warn", U.hex8(tid), L("shared_tu", U.hex8(tid), #chosen), { {
+				kind = "mass_apply", title = L("fx_mass_apply"), name = U.hex8(tid),
+				before = table.concat(before, "; "), after = table.concat(after, "; "),
+				info = L("fx_mass_apply_info"),
+				data = { tus = chosen },
+			} })
+		else
+			for _, tu in ipairs(activeList) do
+				if tu.MediaId ~= 0 and not mediaInstalled[tu.MediaId] then
+					finding(out, "warn", tu.DisplayName, L("tu_wrong_media", U.hex8(tu.MediaId), tu.FileName), { {
+						kind = "tu_off", title = L("fx_disable_tu"), name = tu.DisplayName,
+						before = L("active"), after = L("not_active"), data = { tu = tu },
+					} })
+				end
+			end
+			if #activeList > 1 then
+				finding(out, "warn", (items[1] and items[1].Name) or U.hex8(tid), L("tu_multi_active", #activeList))
+			end
+			if #activeList == 0 and #mediaWithTu > 0 then
+				local best = latest(perMedia[mediaWithTu[1]])
+				finding(out, "warn", best.DisplayName, L("tu_inactive", best.FileName), { {
+					kind = "tu_on", title = L("fx_enable_tu"), name = best.DisplayName,
+					before = L("not_active"), after = L("active"), data = { tu = best },
+				} })
+			end
+		end
+
+		for _, tu in ipairs(tus) do
+			if tu.BackupPath ~= "" and not FS.exists(tu.BackupPath) then
+				finding(out, "warn", tu.DisplayName, L("tu_no_backup", tu.FileName))
+			end
+		end
+	end
+	return out
+end
+
+-- Run all checks ------------------------------------------------------------
+function M.run(progress)
+	local st = M.load()
+	M.sharedTitleIds(st)
+	local sections = {
+		{ key = "sec_desc", fn = M.descriptions },
+		{ key = "sec_cover", fn = M.covers },
+		{ key = "sec_disc", fn = M.multidisc },
+		{ key = "sec_shared", fn = M.shared },
+		{ key = "sec_tu", fn = M.titleUpdates },
+	}
+	local report = { state = st, sections = {}, fixes = {}, problems = 0 }
+	for i, s in ipairs(sections) do
+		if progress then progress(i, #sections, L(s.key)) end
+		local findings = s.fn(st)
+		table.insert(report.sections, { key = s.key, title = L(s.key), findings = findings })
+		for _, f in ipairs(findings) do
+			if f.level == "warn" then report.problems = report.problems + 1 end
+			for _, fx in ipairs(f.fixes) do table.insert(report.fixes, fx) end
+		end
+	end
+	return report
+end
+
+-- Plain-text rendering (report.txt and the on-screen pages).
+function M.render(report, version)
+	local lines = {}
+	table.insert(lines, "Library Fixer " .. tostring(version or ""))
+	table.insert(lines, L("report_summary", #report.state.items, report.problems, #report.fixes))
+	if report.state.coverCheckUnavailable then
+		table.insert(lines, "(" .. L("sec_cover") .. ": " .. C.gameDataDir .. " ?)")
+	end
+	for _, s in ipairs(report.sections) do
+		if #s.findings > 0 then
+			table.insert(lines, "")
+			table.insert(lines, "== " .. s.title .. " (" .. #s.findings .. ") ==")
+			for _, f in ipairs(s.findings) do
+				local mark = f.level == "warn" and "[!] " or "[i] "
+				local fx = #f.fixes > 0 and " *" or ""
+				table.insert(lines, mark .. f.name .. ": " .. f.text .. fx)
+			end
+		end
+	end
+	return lines
+end
+
+return M

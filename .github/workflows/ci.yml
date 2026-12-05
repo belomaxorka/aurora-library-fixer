@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1, luacheck, sqlite3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1 lua-check sqlite3
+
+      - name: Lint
+        run: luacheck src tests tools probe
+
+      - name: Tests (Aurora API emulator + SQLite fixture)
+        run: lua5.1 tests/run.lua
+
+      - name: Build script package
+        run: |
+          lua5.1 tools/bundle.lua "ci-${GITHUB_SHA::7}" dist/LibraryFixer
+          cp assets/icon.png dist/LibraryFixer/
+          cp LICENSE dist/LibraryFixer/LICENSE.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LibraryFixer-ci
+          path: dist/LibraryFixer

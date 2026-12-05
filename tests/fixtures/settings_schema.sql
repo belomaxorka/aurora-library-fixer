@@ -1,0 +1,12 @@
+CREATE TABLE ScanPaths ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  Path							TEXT COLLATE NOCASE,  DeviceId						TEXT COLLATE NOCASE,  Depth							INTEGER,  ScriptData					TEXT COLLATE NOCASE,  OptionsFlag					INTEGER,  UNIQUE (DeviceId, Path)  );
+CREATE TABLE SystemSettings ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  Name							TEXT COLLATE NOCASE,  Value							TEXT COLLATE NOCASE,  UNIQUE (Name)  );
+CREATE TABLE Profiles ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  Gametag						TEXT COLLATE NOCASE,  Xuid							TEXT COLLATE NOCASE,  UNIQUE ( Xuid )  );
+CREATE TABLE UserSettings ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  Name							TEXT COLLATE NOCASE,  Value							TEXT COLLATE NOCASE,  ProfileId						TEXT COLLATE NOCASE,  UNIQUE (Name, ProfileId )  );
+CREATE TABLE ActiveTitleUpdates ( Id						INTEGER PRIMARY KEY,  TitleUpdateId				INTEGER,  UNIQUE( TitleUpdateId )  );
+CREATE TABLE UserFavorites ( Id						INTEGER PRIMARY KEY,  ContentId					INTEGER,  ProfileId					TEXT COLLATE NOCASE,  UNIQUE( ContentId, ProfileId )  );
+CREATE TABLE UserHidden ( Id						INTEGER PRIMARY KEY,  ContentId					INTEGER,  ProfileId					TEXT COLLATE NOCASE,  UNIQUE( ContentId, ProfileId )  );
+CREATE TABLE UserRecentGames ( Id						INTEGER PRIMARY KEY,  DateTime					INTEGER,  ContentId					INTEGER,  ProfileId					TEXT COLLATE NOCASE,  UNIQUE( ContentId, ProfileId )  );
+CREATE TABLE Trainers ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  Hash							TEXT COLLATE NOCASE,  TitleId						INTEGER,  Value							INTEGER,  UNIQUE (TitleId, Hash)  );
+CREATE TABLE QuickViews ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  DisplayName					TEXT,  SortMethod					TEXT,  FilterMethod					TEXT,  Flags							INTEGER,  CreatorXUID					TEXT,  OrderIndex					INTEGER,  IconHash						TEXT  );
+CREATE TABLE TitleSettings ( Id						INTEGER PRIMARY KEY,  ContentId					INTEGER,  SettingValue				INTEGER,  UNIQUE( ContentId )  );
+CREATE TABLE RSSFeeds ( Id							INTEGER PRIMARY KEY AUTOINCREMENT,  Url							TEXT,  Enabled						INTEGER  );

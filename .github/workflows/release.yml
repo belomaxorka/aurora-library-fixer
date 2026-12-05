@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lua 5.1, sqlite3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1 sqlite3 zip
+
+      - name: Tests
+        run: lua5.1 tests/run.lua
+
+      - name: Build package
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          lua5.1 tools/bundle.lua "$VERSION" dist/LibraryFixer
+          cp assets/icon.png dist/LibraryFixer/
+          cp LICENSE dist/LibraryFixer/LICENSE.txt
+          mkdir -p dist/ApiProbe && cp probe/ApiProbe/Main.lua dist/ApiProbe/
+          (cd dist && zip -r "../LibraryFixer-${VERSION}.zip" LibraryFixer)
+          (cd dist && zip -r "../ApiProbe-${VERSION}.zip" ApiProbe)
+          # release notes = the CHANGELOG section of this version
+          awk -v v="$VERSION" '$0 ~ "^## \\[?"v"\\]?" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Library Fixer $VERSION" > notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          files: |
+            LibraryFixer-*.zip
+            ApiProbe-*.zip

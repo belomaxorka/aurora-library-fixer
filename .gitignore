@@ -1,0 +1,7 @@
+# local data: real console databases, Lua build, pulled logs - never commit
+.local/
+dist/
+tests/.work/
+*.db
+__pycache__/
+*.pyc

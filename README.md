@@ -1,0 +1,147 @@
+# Library Fixer for Aurora
+
+[![CI](https://github.com/belomaxorka/aurora-library-fixer/actions/workflows/ci.yml/badge.svg)](https://github.com/belomaxorka/aurora-library-fixer/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/belomaxorka/aurora-library-fixer?include_prereleases)](https://github.com/belomaxorka/aurora-library-fixer/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+**English** | [Русский](README.ru.md)
+
+A utility script for the [Aurora](https://phoenix.xboxunity.net/) dashboard (Xbox 360 RGH/JTAG). It checks your game library and fixes common problems for you. It shows every change before making it and can undo it afterwards.
+
+## What it does
+
+**Library report.** Shown on screen and saved to `report.txt`. It lists:
+
+- games with no description, a very short one, or one that is just the publisher's name;
+- games without cover art;
+- multi-disc games that show up twice in the list (*Mass Effect 2*, *Max Payne 3*...);
+- different games that share one TitleID and get the same name (*GTA IV* and *Episodes from Liberty City*);
+- title updates that are not enabled, are enabled for a game that isn't installed, or are for another disc version.
+
+**Fixes.** Each fix is shown as *before → after* and applied only after you confirm it:
+
+| Fix | What happens |
+|---|---|
+| Rename disc 2 | `Max Payne 3` → `Max Payne 3 (Disc 2)` |
+| Hide disc 2 | Hidden for every profile. You start the game from disc 1, and disc swapping works as usual. |
+| Rename by MediaID | `Grand Theft Auto IV` (second entry) → `GTA: Episodes from Liberty City` |
+| Enable title update | Enables the newest TU for each installed game. |
+| Disable title update | Disables TUs for games that aren't installed or for another disc version. |
+| Mass Apply for shared TitleIDs | Installs the TU of each disc permanently (see the [FAQ](#faq)). |
+| Write a description | Type one in with the on-screen keyboard. |
+
+**Cover downloader with retries.** Downloads missing covers from XboxUnity:
+
+- up to 5 attempts, waiting 2 → 5 → 15 → 30 → 60 s between them;
+- every file is checked for the correct size and an image signature;
+- downloads that fail go into a retry queue, available from the menu next time.
+
+**Undo.** Every change is written to `Undo\<date>.log` before it is made. *Undo a previous session* rolls the whole session back.
+
+## Installation
+
+1. Download `LibraryFixer-x.y.z.zip` from [Releases](https://github.com/belomaxorka/aurora-library-fixer/releases).
+2. Copy the `LibraryFixer` folder into Aurora's utility scripts folder:
+   ```
+   <Aurora folder>\User\Scripts\Utility\LibraryFixer\Main.lua
+   <Aurora folder>\User\Scripts\Utility\LibraryFixer\icon.png
+   ```
+   - Over FTP (Aurora's FTP server, while Aurora is running): `/Game/User/Scripts/Utility/LibraryFixer/`
+   - With a USB stick or a file manager: usually `Hdd1:\Aurora\User\Scripts\Utility\LibraryFixer\`
+3. In Aurora open **Utilities** (the Back button menu → *Utilities*) and run **Library Fixer**.
+
+> [!TIP]
+> Before your first fix, back up `<Aurora folder>\Data\Databases\` (`content.db`, `settings.db`). The script has its own undo, but a backup costs nothing.
+
+## Usage
+
+The main menu has these entries:
+
+- **Library report**. Only reads, never changes anything. Start here.
+- **Fix problems**. Pick one fix or *Apply all*. Every fix still asks *Apply / Skip / Cancel*.
+- **Download missing covers (XboxUnity)**.
+- **Retry failed cover downloads**. Shown only when something failed earlier.
+- **Undo a previous session**.
+
+If title update settings changed, the script offers to restart Aurora when you exit. The game list refreshes by itself.
+
+The interface follows Aurora's language: Russian with the RU language pack, English otherwise.
+
+## FAQ
+
+<details>
+<summary><b>Is it safe? What exactly does it change?</b></summary>
+
+The script only changes Aurora's own database: titles, descriptions, hidden items and active title updates. It does this through Aurora's scripting API, never by editing the files directly. The only files it touches are title update files during Mass Apply. Mass Apply copies them and never deletes or overwrites anything it hasn't verified. Every change goes to an undo log first.
+</details>
+
+<details>
+<summary><b>Why does Aurora keep disabling the TU for GTA IV or EFLC?</b></summary>
+
+*GTA IV* and *Episodes from Liberty City* use the same TitleID (`545407F2`), but each disc has its own title update. Aurora allows only **one active title update per TitleID**. When the game starts, Aurora removes the files of inactive TUs from the game's update folder. So whenever you play one game, the other loses its update.
+
+**Mass Apply** copies the newest TU of each disc into `Content\0000000000000000\545407F2\000B0000\`, checks it (size and CRC32), and removes it from Aurora's title update manager. Both files then stay in place, and the console loads the right one for the disc you start. You can roll it back with *Undo*.
+
+Note that Aurora no longer manages these two TUs. If you install a newer TU for these games later, put it in place yourself or run Library Fixer again.
+</details>
+
+<details>
+<summary><b>The second disc is hidden. How do I play it?</b></summary>
+
+Start the game from disc 1. When the game asks for disc 2, Aurora or Dash Launch swaps discs (Dash Launch: `autoswap = true` in `launch.ini`). To show the disc again, undo the session in Library Fixer.
+</details>
+
+<details>
+<summary><b>Why are Red Dead Redemption: Undead Nightmare and GTA V disc 2 left alone?</b></summary>
+
+*Undead Nightmare* is disc 2 of RDR GOTY, but it is a separate game with its own name, so it is not a duplicate. For *GTA V*, usually only the play disc is installed. The script hides a disc only when disc 1 of the same game is installed and has the same name.
+</details>
+
+<details>
+<summary><b>Why does Aurora's built-in cover download fail sometimes, and how is this different?</b></summary>
+
+Some XboxUnity pages now redirect to HTTPS, which the console's old TLS stack often can't handle. The server also has occasional downtime. Library Fixer does three things differently:
+
+- it uses XboxUnity's plain-HTTP API (`http://xboxunity.net/api/covers/<TitleID>` and `http://assets.xboxunity.net/...`);
+- it retries with increasing delays and checks every file;
+- it keeps a retry queue for downloads that failed.
+</details>
+
+<details>
+<summary><b>Covers are downloaded but not applied?</b></summary>
+
+Aurora's `Content.SetAsset` has no "which game" parameter. Until it is confirmed which game it changes on your Aurora version, covers are only saved to `LibraryFixer\Covers\`. Run the bundled **ApiProbe** script to check. Then set `applyMode = "setasset"` in the config at the top of the `config` module in `Main.lua`, or apply the covers with Aurora's own *Edit Cover* screen.
+</details>
+
+<details>
+<summary><b>Can it download missing descriptions?</b></summary>
+
+No. XboxUnity has no descriptions, and the Xbox Live catalog Aurora used to read them from is gone. The report lists games with empty descriptions so you can type them in.
+</details>
+
+<details>
+<summary><b>Which Aurora versions are supported?</b></summary>
+
+It is developed and tested on Aurora 0.7b with Dash Launch 3.21. Any Aurora version with utility scripts (0.6b and later) should work. Please [open an issue](https://github.com/belomaxorka/aurora-library-fixer/issues) if it doesn't.
+</details>
+
+## Development
+
+```
+src/            modules (bundled into one Main.lua)
+probe/ApiProbe/ diagnostics script for the console
+tests/          Aurora API emulator (Lua + sqlite3 CLI) and tests on a synthetic library
+tools/          bundle.lua (build), deploy.py / fetch_db.py (FTP to the console)
+```
+
+```sh
+lua5.1 tests/run.lua                                  # tests (needs sqlite3 on PATH)
+lua5.1 tools/bundle.lua 0.1.0 dist/LibraryFixer       # build
+AURORA_HOST=192.168.1.50 python tools/deploy.py       # upload to the console
+```
+
+CI runs luacheck and the tests on every push. Pushing a `v*` tag builds the zip and publishes a GitHub release.
+
+## License
+
+[MIT](LICENSE). Bundles [rxi/json.lua](https://github.com/rxi/json.lua) (MIT).
