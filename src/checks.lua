@@ -298,6 +298,7 @@ function M.titleUpdates(st)
 
 		if not items then
 			for _, tu in ipairs(activeList) do
+				tu.reported = true
 				finding(out, "warn", tu.DisplayName, L("tu_orphan", tu.FileName), { {
 					kind = "tu_off", title = L("fx_disable_tu"), name = tu.DisplayName,
 					before = L("active"), after = L("not_active"), data = { tu = tu },
@@ -336,6 +337,7 @@ function M.titleUpdates(st)
 		else
 			for _, tu in ipairs(activeList) do
 				if tu.MediaId ~= 0 and not mediaInstalled[tu.MediaId] then
+					tu.reported = true
 					finding(out, "warn", tu.DisplayName, L("tu_wrong_media", U.hex8(tu.MediaId), tu.FileName), { {
 						kind = "tu_off", title = L("fx_disable_tu"), name = tu.DisplayName,
 						before = L("active"), after = L("not_active"), data = { tu = tu },
@@ -360,7 +362,7 @@ function M.titleUpdates(st)
 					note = L("tu_note_allowlisted")
 				end
 				local fx = {
-					kind = best.Allowed and "tu_on" or "tu_blocked", optional = true, name = it.Name,
+					kind = best.Allowed and "tu_on" or "tu_blocked", optional = true, group = "disabled", name = it.Name,
 					title = best.Allowed and L("fx_enable_tu") or L("fx_blocked_tu"),
 					before = L("not_active"), after = L("active") .. ": " .. best.DisplayName,
 					info = note, bulk = best.Allowed, blocked = not best.Allowed, origin = best.Origin,
@@ -399,9 +401,11 @@ function M.titleUpdates(st)
 				activeByBase[tu.BaseVersion % 256] = activeByBase[tu.BaseVersion % 256] or tu
 			end
 		end
+		local permBases = {}
 		for _, file in ipairs(M.liveTuFiles(tid)) do
 			if not managed[string.upper(file)] then
 				local base = tonumber(string.match(file, "^[tT][uU](%x%x%x%x%x%x%x%x)_"), 16)
+				if base then permBases[base] = file end
 				local game = st.byTitle[tid][1].Name
 				local rival = base and activeByBase[base]
 				if rival then
@@ -415,6 +419,20 @@ function M.titleUpdates(st)
 				else
 					finding(out, "info", game, L("tu_permanent", file))
 				end
+			end
+		end
+		-- Disabled Aurora entries for a disc that already has a permanently
+		-- installed TU: leftovers (e.g. the same TU downloaded again). Their
+		-- database rows can go; the files in 000B0000 are not touched.
+		for _, tu in ipairs(byTitle[tid] or {}) do
+			local file = permBases[tu.BaseVersion] or permBases[tu.BaseVersion % 256]
+			if file and not tu.Active then
+				local game = st.byTitle[tid][1].Name
+				finding(out, "info", game, L("tu_leftover", tu.DisplayName, file), { {
+					kind = "tu_forget", title = L("fx_forget_tu"), name = game,
+					before = L("tu_listed", tu.DisplayName), after = L("tu_keep_permanent", file),
+					data = { tu = tu },
+				} })
 			end
 		end
 	end
@@ -438,6 +456,22 @@ function M.titleUpdates(st)
 			finding(out, "warn", game, text, { {
 				kind = "tu_off", title = L("fx_disable_tu"), name = game,
 				before = L("active") .. ": " .. tu.DisplayName, after = L("not_active") .. " (" .. L("origin_" .. tu.Origin) .. ")",
+				data = { tu = tu },
+			} })
+		elseif tu.Active and not tu.reported and not tu.Allowed and st.byTitle[tu.TitleId] then
+			-- Enabled, but nothing proves it came with the game (e.g. an old
+			-- download in Hdd1:\Cache). Not an error; listed so the user can
+			-- decide, one by one or all at once.
+			local game = st.byTitle[tu.TitleId][1].Name
+			local folder = false
+			for _, it in ipairs(st.byTitle[tu.TitleId]) do
+				if string.lower(it.Executable) == "default.xex" then folder = true end
+			end
+			finding(out, "info", game, L("tu_unconfirmed", tu.DisplayName), { {
+				kind = "tu_off", optional = true, group = "unconfirmed", risky = folder,
+				title = L("fx_disable_tu"), name = game,
+				before = L("active") .. ": " .. tu.DisplayName, after = L("not_active"),
+				info = folder and L("tu_unconfirmed_folder") or L("tu_unconfirmed_note"),
 				data = { tu = tu },
 			} })
 		end

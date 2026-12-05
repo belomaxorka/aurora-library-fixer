@@ -77,6 +77,21 @@ handlers.tu_off = function(fx)
 	return true, nil, { restart = true }
 end
 
+-- Remove an Aurora title update entry (database rows only; files stay).
+handlers.tu_forget = function(fx)
+	local tu = fx.data.tu
+	UNDO.record("tu_restore", {
+		Id = tu.Id, DisplayName = tu.DisplayName, FileName = tu.FileName, LiveDeviceId = tu.LiveDeviceId,
+		LivePath = tu.LivePath, TitleId = U.hex8(tu.TitleId), MediaId = U.hex8(tu.MediaId),
+		BaseVersion = tu.BaseVersion, Version = tu.Version, Hash = tu.Hash, BackupPath = tu.BackupPath,
+		FileSize = tu.FileSize, active = tu.Active and 1 or 0, live = "", copied = 0,
+	})
+	local ok1, e1 = DB.exec("DELETE FROM ActiveTitleUpdates WHERE TitleUpdateId = " .. U.sqlnum(tu.Id))
+	local ok2, e2 = DB.exec("DELETE FROM TitleUpdates WHERE Id = " .. U.sqlnum(tu.Id))
+	if not (ok1 and ok2) then return false, e1 or e2 or "sql" end
+	return true, nil, { restart = true }
+end
+
 -- Copy one TU from Aurora's cache into its live folder, verify it, then stop
 -- Aurora from managing it (so Aurora no longer removes it on game launch).
 function M.massApplyOne(tu, drives)

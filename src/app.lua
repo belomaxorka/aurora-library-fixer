@@ -116,14 +116,52 @@ function App.applyFixes(list)
 	end
 end
 
-local function fixable(report)
+-- required fixes, and optional ones of one group ("disabled" title updates
+-- that may be enabled, or "unconfirmed" enabled ones that may be disabled)
+local function fixable(report, group)
+	group = group or "disabled"
 	local required, optional = {}, {}
 	for _, fx in ipairs(report.fixes) do
 		if fx.kind ~= "cover" then
-			if fx.optional then table.insert(optional, fx) else table.insert(required, fx) end
+			if not fx.optional then
+				table.insert(required, fx)
+			elseif (fx.group or "disabled") == group then
+				table.insert(optional, fx)
+			end
 		end
 	end
 	return required, optional
+end
+
+-- Enabled TUs without proof of origin: disable all at once or one by one.
+function App.unconfirmedMenu()
+	while true do
+		local _, list = fixable(App.scan(), "unconfirmed")
+		if #list == 0 then return end
+		local items, actions = {}, {}
+		table.insert(items, L("fix_unconfirmed_all", #list))
+		table.insert(actions, function()
+			local names = {}
+			for _, fx in ipairs(list) do table.insert(names, "- " .. fx.name) end
+			if msg(L("fix_unconfirmed_pick"), L("fix_unconfirmed_all", #list) .. ":\n" .. table.concat(names, "\n"),
+				L("btn_apply"), L("btn_cancel")) ~= 1 then return end
+			local applied, failed = 0, 0
+			for i, fx in ipairs(list) do
+				progress(i, #list)
+				local ok, _, flags = ACTIONS.apply(fx, App)
+				if type(flags) == "table" and flags.restart then App.needRestart = true end
+				if ok then applied = applied + 1; App.changed = true else failed = failed + 1 end
+			end
+			msg(L("app"), L("fix_done", applied, 0, failed))
+		end)
+		for _, fx in ipairs(list) do
+			table.insert(items, U.ucut((fx.risky and "(!) " or "") .. fx.name, 60))
+			table.insert(actions, function() App.applyFixes({ fx }) end)
+		end
+		local k = popup(L("fix_unconfirmed_pick"), items)
+		if not k then return end
+		actions[k]()
+	end
 end
 
 -- Ask XboxUnity about TUs whose origin is still unknown: a hash XboxUnity
@@ -210,7 +248,8 @@ function App.fixMenu()
 	while true do
 		local report = App.scan()
 		local list, optional = fixable(report)
-		if #list == 0 and #optional == 0 then
+		local _, unconfirmed = fixable(report, "unconfirmed")
+		if #list == 0 and #optional == 0 and #unconfirmed == 0 then
 			msg(L("app"), L("report_empty"))
 			return
 		end
@@ -226,6 +265,10 @@ function App.fixMenu()
 		if #optional > 0 then
 			table.insert(items, L("fix_optional", #optional))
 			table.insert(actions, App.optionalMenu)
+		end
+		if #unconfirmed > 0 then
+			table.insert(items, L("fix_unconfirmed", #unconfirmed))
+			table.insert(actions, App.unconfirmedMenu)
 		end
 		local k = popup(L("fix_pick"), items)
 		if not k then return end
