@@ -60,17 +60,25 @@ function M.allowlist()
 end
 
 -- tu_origin.txt ------------------------------------------------------------------
+-- Format v2. "disk" entries written by older builds (which counted any file at
+-- the live path, Hdd1:\Cache included) are not trusted and are dropped.
+local HEADER = "# Library Fixer tu_origin v2: aurora = downloaded through Aurora, community = unknown to XboxUnity, disk = found disabled in the game's own 000B0000 folder"
+
 function M.load()
 	local map = {}
+	local text = FS.read(M.base .. "tu_origin.txt") or ""
+	local v2 = string.find(text, "tu_origin v2", 1, true) ~= nil
 	for _, line in ipairs(readLines(M.base .. "tu_origin.txt")) do
 		local hash, origin = string.match(line, "^(%x+)\t(%a+)")
-		if hash and (origin == "aurora" or origin == "community" or origin == "disk") then map[string.upper(hash)] = origin end
+		if hash and (origin == "aurora" or origin == "community" or (origin == "disk" and v2)) then
+			map[string.upper(hash)] = origin
+		end
 	end
 	return map
 end
 
 function M.save(map)
-	local lines = { "# Library Fixer: title update origins (aurora = downloaded through Aurora, community = unknown to XboxUnity)" }
+	local lines = { HEADER }
 	for _, h in ipairs(U.keys(map)) do table.insert(lines, h .. "\t" .. map[h]) end
 	return FS.write(M.base .. "tu_origin.txt", table.concat(lines, "\r\n") .. "\r\n")
 end

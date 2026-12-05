@@ -211,9 +211,8 @@ function M.paginate(text, width, height)
 	local lines = M.wrap(text, width)
 	local pages, cur = {}, {}
 	for _, l in ipairs(lines) do
-		if #cur == 0 and l == "" then
-			-- no blank line at the top of a page
-		else
+		-- no blank line at the top of a page
+		if not (#cur == 0 and l == "") then
 			table.insert(cur, l)
 			if #cur >= height then
 				table.insert(pages, table.concat(cur, "\n"))

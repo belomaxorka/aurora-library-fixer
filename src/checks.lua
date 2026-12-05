@@ -233,24 +233,6 @@ local function latest(list)
 end
 M.latest = latest
 
--- A game installed as a plain folder with default.xex (not a GOD/XBLA
--- container) is usually an extracted or repacked build, often with a
--- translation or fixes applied to the executable.
-function M.isCustomBuild(it)
-	if not it then return false end
-	return string.lower(it.Executable) == "default.xex"
-end
-
--- Title updates made by translators/repackers (they target a specific build).
-local COMMUNITY_MARKERS = { "rus", "r%.g%.", "rusfix", "port", "fix", "\209\128\209\131\209\129" }
-function M.isCommunityTu(tu)
-	local n = U.lower(tu.DisplayName)
-	for _, m in ipairs(COMMUNITY_MARKERS) do
-		if string.find(n, "%f[%w]" .. m) or (m == "\209\128\209\131\209\129" and string.find(n, m)) then return true end
-	end
-	return false
-end
-
 -- 5. Title updates ----------------------------------------------------------
 function M.titleUpdates(st)
 	local out = {}
@@ -288,9 +270,10 @@ function M.titleUpdates(st)
 		end
 		for _, tu in ipairs(tus) do
 			local it = items and mediaInstalled[tu.MediaId]
-			if permanent[tu.BaseVersion] or permanent[tu.BaseVersion % 256] then
-				-- handled by the permanent-TU check below
-			elseif items and (it or tu.MediaId == 0) then
+			-- TUs covered by a permanently installed file are handled by the
+			-- permanent-TU check below
+			local covered = permanent[tu.BaseVersion] or permanent[tu.BaseVersion % 256]
+			if not covered and items and (it or tu.MediaId == 0) then
 				-- ContentItems.BaseVersion sometimes holds the full version (0xA02)
 				-- while the TU carries only its low byte (2): compare both ways.
 				if it and it.BaseVersion > 0 and tu.BaseVersion > 0 and it.BaseVersion ~= tu.BaseVersion
@@ -441,14 +424,14 @@ function M.titleUpdates(st)
 	-- fixed build are the classic cause of crashes and lost translations.
 	local man = st.manifest or { games = {}, gameTus = {} }
 	for _, tu in ipairs(st.tus) do
-		local key = U.hex8(tu.TitleId) .. ":" .. U.hex8(tu.MediaId)
-		if tu.Active and not tu.reported and not tu.Allowed and (man.games[key] or tu.Origin == "aurora") and st.byTitle[tu.TitleId] then
+		local gkey = U.hex8(tu.TitleId) .. ":" .. U.hex8(tu.MediaId)
+		if tu.Active and not tu.reported and not tu.Allowed and (man.games[gkey] or tu.Origin == "aurora") and st.byTitle[tu.TitleId] then
 			local game = st.byTitle[tu.TitleId][1].Name
 			local text
-			if man.games[key] then
+			if man.games[gkey] then
 				local shipped = 0
-				for _ in pairs(man.gameTus[key] or {}) do shipped = shipped + 1 end
-				text = L(shipped == 0 and "tu_not_in_release_none" or "tu_not_in_release", tu.DisplayName, man.games[key])
+				for _ in pairs(man.gameTus[gkey] or {}) do shipped = shipped + 1 end
+				text = L(shipped == 0 and "tu_not_in_release_none" or "tu_not_in_release", tu.DisplayName, man.games[gkey])
 			else
 				text = L("tu_downloaded_active", tu.DisplayName)
 			end

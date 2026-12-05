@@ -550,6 +550,11 @@ test("origin rules: scenario matrix", function()
 	local tu
 	for _, t in ipairs(st.tus) do if t.Id == 950 then tu = t end end
 	ok(tu and tu.Origin == "disk" and tu.Allowed, "disk origin remembered after Aurora deleted the file")
+	-- "disk" entries written by older builds (any file at the live path) are dropped
+	FileSystem.WriteFile(require("origin").base .. "tu_origin.txt", "# Library Fixer: where each title update came from\r\n" .. string.rep("AB", 20) .. "\tdisk\r\n")
+	st = require("checks").load()
+	for _, t in ipairs(st.tus) do if t.Id == 950 then tu = t end end
+	ok(tu and tu.Origin == "unknown" and not tu.Allowed, "old-format disk entry ignored")
 end)
 
 test("permanent TU + Aurora-managed TU for the same disc", function()
